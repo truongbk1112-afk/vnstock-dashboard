@@ -52,7 +52,34 @@
 
   <script>
     const POLL_OPEN_MS = 2000;
-    const POLL_CLOSED_MS = 60000;
+
+    // Danh sách ngày nghỉ chứng khoán VN (lễ cứng + Tết + ngày nghỉ bù)
+    // ⚠️ CẬP NHẬT HÀNG NĂM (đặc biệt khối Tết) theo thông báo chính thức của HOSE
+    const VN_HOLIDAYS = new Set([
+      // 2026
+      '2026-01-01',
+      '2026-02-16', '2026-02-17', '2026-02-18', '2026-02-19', '2026-02-20',
+      '2026-04-27', // Giỗ Tổ Hùng Vương (bù nếu rơi CN)
+      '2026-04-30', '2026-05-01',
+      '2026-09-02',
+      // 2027
+      '2027-01-01',
+      '2027-02-05', '2027-02-08', '2027-02-09', '2027-02-10', '2027-02-11', '2027-02-12',
+      '2027-04-16', // Giỗ Tổ Hùng Vương dự kiến
+      '2027-04-30', '2027-05-03',
+      '2027-09-02', '2027-09-03',
+      // 2028
+      '2028-01-01',
+      '2028-01-24', '2028-01-25', '2028-01-26', '2028-01-27', '2028-01-28',
+      '2028-04-04', // Giỗ Tổ dự kiến
+      '2028-05-01', '2028-05-02',
+      '2028-09-02',
+    ]);
+
+    function isVnHoliday(d) {
+      const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,'0')}-${String(d.getUTCDate()).padStart(2,'0')}`;
+      return VN_HOLIDAYS.has(key);
+    }
 
     const chartContainer = document.getElementById('chart');
     const chart = LightweightCharts.createChart(chartContainer, {
@@ -85,8 +112,7 @@
     let lastData = [];
     let pollTimer = null;
     let isFetching = false;
-    let autoRefresh = true;
-    let lastMarketOpen = false;
+    let userPaused = false;
     let hoverTime = null;
 
     function toggleSeries(key) {
@@ -102,11 +128,59 @@
       return Math.round(v).toString();
     }
 
+    function nowVn() {
+      return new Date(Date.now() + 7 * 3600 * 1000);
+    }
+
     function vnTimeString() {
-      return new Intl.DateTimeFormat('vi-VN', {
-        timeZone: 'Asia/Ho_Chi_Minh',
-        hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-      }).format(new Date());
+      const d = nowVn();
+      const hh = String(d.getUTCHours()).padStart(2, '0');
+      const mm = String(d.getUTCMinutes()).padStart(2, '0');
+      const ss = String(d.getUTCSeconds()).padStart(2, '0');
+      return `${hh}:${mm}:${ss}`;
+    }
+
+    function getSessionState() {
+      const d = nowVn();
+      const dow = d.getUTCDay();
+      const mins = d.getUTCHours() * 60 + d.getUTCMinutes();
+
+      if (dow === 0 || dow === 6) {
+        return { mode: 'closed', label: 'Cuối tuần · Dừng cập nhật' };
+      }
+      if (isVnHoliday(d)) {
+        return { mode: 'closed', label: 'Ngày lễ · Dừng cập nhật' };
+      }
+      if ((mins >= 535 && mins < 695) || (mins >= 775 && mins < 905)) {
+        return { mode: 'open', label: 'Trong phiên (2s)' };
+      }
+      if (mins >= 695 && mins < 775) {
+        return { mode: 'closed', label: 'Nghỉ trưa · Dừng cập nhật' };
+      }
+      return { mode: 'closed', label: 'Ngoài phiên · Dừng cập nhật' };
+    }
+
+    // Tìm mốc 08:55 hoặc 12:55 của ngày làm việc kế tiếp (bỏ qua cuối tuần + ngày lễ)
+    function msUntilNextWindow() {
+      const d = nowVn();
+      const curMs = (d.getUTCHours() * 3600 + d.getUTCMinutes() * 60 + d.getUTCSeconds()) * 1000 + d.getUTCMilliseconds();
+      const todayDow = d.getUTCDay();
+      const todayWeekday = todayDow >= 1 && todayDow <= 5;
+      const todayHoliday = isVnHoliday(d);
+
+      if (todayWeekday && !todayHoliday) {
+        if (curMs < 535 * 60 * 1000) return 535 * 60 * 1000 - curMs;
+        if (curMs >= 695 * 60 * 1000 && curMs < 775 * 60 * 1000) return 775 * 60 * 1000 - curMs;
+      }
+
+      for (let daysAhead = 1; daysAhead <= 60; daysAhead++) {
+        const next = new Date(d.getTime() + daysAhead * 86400000);
+        const ndw = next.getUTCDay();
+        if (ndw >= 1 && ndw <= 5 && !isVnHoliday(next)) {
+          return daysAhead * 86400000 - curMs + 535 * 60 * 1000;
+        }
+      }
+      return 86400000; // fallback
     }
 
     function updateLegend(d) {
@@ -161,10 +235,22 @@
       if (d.vol_ma20 != null) seriesMap.vol_ma20.update({ time: d.date, value: d.vol_ma20 });
     }
 
-    function scheduleNext(open) {
-      if (!autoRefresh) return;
+    function setStatus(mode, text) {
+      const dot = document.getElementById('statusDot');
+      dot.className = 'dot' + (mode === 'open' ? '' : ' closed');
+      document.getElementById('statusText').textContent = `${text} · ${vnTimeString()} giờ VN`;
+    }
+
+    function scheduleNext() {
       clearTimeout(pollTimer);
-      pollTimer = setTimeout(() => loadSymbol(false), open ? POLL_OPEN_MS : POLL_CLOSED_MS);
+      if (userPaused) return;
+
+      const s = getSessionState();
+      if (s.mode === 'open') {
+        pollTimer = setTimeout(() => loadSymbol(false), POLL_OPEN_MS);
+      } else {
+        pollTimer = setTimeout(() => loadSymbol(false), msUntilNextWindow());
+      }
     }
 
     async function loadSymbol(resetZoom = false) {
@@ -180,7 +266,6 @@
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const json = await res.json();
         const data = json.data;
-        lastMarketOpen = !!json.market_open;
 
         const sameLastDay =
           lastData.length === data.length &&
@@ -197,30 +282,29 @@
 
         if (!hoverTime) updateLegend(lastData[lastData.length - 1]);
 
-        const dot = document.getElementById('statusDot');
-        dot.className = 'dot' + (lastMarketOpen ? '' : ' closed');
-        document.getElementById('statusText').textContent =
-          `${lastMarketOpen ? 'Trong phiên (2s)' : 'Ngoài giờ (60s)'} · ${vnTimeString()} giờ VN`;
+        const s = getSessionState();
+        setStatus(s.mode, userPaused ? 'Đã tạm dừng' : s.label);
       } catch (e) {
-        document.getElementById('statusText').textContent = 'Lỗi tải dữ liệu, thử lại...';
+        setStatus('closed', 'Lỗi tải dữ liệu');
         isFetching = false;
-        pollTimer = setTimeout(() => loadSymbol(false), 5000);
+        pollTimer = setTimeout(() => loadSymbol(false), 10000);
         return;
       }
 
       isFetching = false;
-      scheduleNext(lastMarketOpen);
+      scheduleNext();
     }
 
     function toggleAutoRefresh() {
-      autoRefresh = !autoRefresh;
+      userPaused = !userPaused;
       const btn = document.getElementById('pauseBtn');
-      if (autoRefresh) {
-        btn.textContent = '⏸ Tạm dừng';
-        loadSymbol(false);
-      } else {
+      if (userPaused) {
         btn.textContent = '▶ Tiếp tục';
         clearTimeout(pollTimer);
+        setStatus('closed', 'Đã tạm dừng');
+      } else {
+        btn.textContent = '⏸ Tạm dừng';
+        loadSymbol(false);
       }
     }
 
@@ -230,6 +314,18 @@
       hoverTime = null;
       loadSymbol(true);
     }
+
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && !userPaused) {
+        const s = getSessionState();
+        if (s.mode === 'open') {
+          loadSymbol(false);
+        } else {
+          setStatus(s.mode, s.label);
+          scheduleNext();
+        }
+      }
+    });
 
     window.addEventListener('resize', () => {
       chart.applyOptions({ width: window.innerWidth, height: window.innerHeight - 132 });
