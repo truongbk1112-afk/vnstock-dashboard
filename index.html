@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VN Stock - MA & Volume</title>
+  <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+  <style>
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      background: #131722;
+      color: #d1d4dc;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 16px;
+      background: #1e222d;
+      border-bottom: 1px solid #2a2e39;
+    }
+    .toolbar input {
+      background: #2a2e39;
+      border: 1px solid #363a45;
+      color: #fff;
+      padding: 6px 10px;
+      border-radius: 6px;
+      width: 90px;
+      text-transform: uppercase;
+      font-weight: 600;
+    }
+    .toolbar button {
+      background: #2962ff;
+      border: none;
+      color: #fff;
+      padding: 7px 14px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    .quick-symbols button {
+      background: #2a2e39;
+      color: #d1d4dc;
+      padding: 5px 10px;
+      font-size: 13px;
+    }
+    .status {
+      margin-left: auto;
+      font-size: 12px;
+      color: #9aa0aa;
+    }
+    .dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #26a69a;
+      margin-right: 6px;
+    }
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      padding: 8px 16px;
+      font-size: 13px;
+      background: #131722;
+      border-bottom: 1px solid #1e222d;
+      user-select: none;
+    }
+    .legend span.item {
+      cursor: pointer;
+      font-weight: 600;
+      opacity: 1;
+      transition: opacity 0.15s;
+    }
+    .legend span.item.off {
+      opacity: 0.35;
+      text-decoration: line-through;
+    }
+    #chart {
+      width: 100vw;
+      height: calc(100vh - 132px);
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <input id="symbolInput" value="VCB" />
+    <button onclick="loadSymbol(true)">Xem</button>
+    <div class="quick-symbols">
+      <button onclick="setSymbol('VCB')">VCB</button>
+      <button onclick="setSymbol('FPT')">FPT</button>
+      <button onclick="setSymbol('HPG')">HPG</button>
+      <button onclick="setSymbol('VNM')">VNM</button>
+      <button onclick="setSymbol('SSI')">SSI</button>
+    </div>
+    <div class="status">
+      <span class="dot"></span><span id="statusText">Đang tải...</span>
+    </div>
+  </div>
+
+  <div class="legend">
+    <span class="item" id="lblCandle" style="color:#f23645">■ Nến</span>
+    <span class="item" id="lblMa10" onclick="toggleSeries('ma10')" style="color:#2962ff">— MA10</span>
+    <span class="item" id="lblMa20" onclick="toggleSeries('ma20')" style="color:#ff9800">— MA20</span>
+    <span class="item" id="lblMa50" onclick="toggleSeries('ma50')" style="color:#ab47bc">— MA50</span>
+    <span class="item" id="lblVol" style="color:#26a69a">■ Volume</span>
+    <span class="item" id="lblVolMa" onclick="toggleSeries('vol_ma20')" style="color:#ffffff">— Vol MA20</span>
+  </div>
+
+  <div id="chart"></div>
+
+  <script>
+    const chartContainer = document.getElementById('chart');
+
+    const chart = LightweightCharts.createChart(chartContainer, {
+      layout: { background: { color: '#131722' }, textColor: '#d1d4dc' },
+      grid: { vertLines: { color: '#1e222d' }, horzLines: { color: '#1e222d' } },
+      crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+      rightPriceScale: { borderColor: '#2a2e39', scaleMargins: { top: 0.08, bottom: 0.28 } },
+      timeScale: { borderColor: '#2a2e39', timeVisible: true },
+    });
+
+    const candleSeries = chart.addCandlestickSeries({
+      upColor: '#26a69a', downColor: '#ef5350',
+      borderVisible: false, wickUpColor: '#26a69a', wickDownColor: '#ef5350',
+    });
+
+    const seriesMap = {
+      ma10: chart.addLineSeries({ color: '#2962ff', lineWidth: 2, priceLineVisible: false }),
+      ma20: chart.addLineSeries({ color: '#ff9800', lineWidth: 2, priceLineVisible: false }),
+      ma50: chart.addLineSeries({ color: '#ab47bc', lineWidth: 2, priceLineVisible: false }),
+      vol_ma20: chart.addLineSeries({ color: '#ffffff', lineWidth: 1, priceScaleId: 'volume', priceLineVisible: false }),
+    };
+
+    const volumeSeries = chart.addHistogramSeries({
+      priceFormat: { type: 'volume' },
+      priceScaleId: 'volume',
+      priceLineVisible: false,
+    });
+    chart.priceScale('volume').applyOptions({ scaleMargins: { top: 0.75, bottom: 0 } });
+
+    const visible = { ma10: true, ma20: true, ma50: true, vol_ma20: true };
+    let currentSymbol = 'VCB';
+    let lastData = [];
+    let timer = null;
+
+    function toggleSeries(key) {
+      visible[key] = !visible[key];
+      const s = seriesMap[key];
+      s.applyOptions({ visible: visible[key] });
+      const lbl = document.getElementById('lbl' + key.replace('_', '').toUpperCase().replace('MA', 'Ma').replace('VOLMA', 'VolMa'));
+      if (lbl) lbl.classList.toggle('off', !visible[key]);
+    }
+
+    function fmtVol(v) {
+      if (v >= 1e6) return (v / 1e6).toFixed(2) + 'M';
+      if (v >= 1e3) return (v / 1e3).toFixed(1) + 'K';
+      return Math.round(v).toString();
+    }
+
+    function updateLegend(d) {
+      if (!d) return;
+      const c = d.close, o = d.open;
+      const pct = o ? ((c - o) / o * 100).toFixed(2) : '0.00';
+      document.getElementById('lblCandle').textContent =
+        `■ O:${d.open} H:${d.high} L:${d.low} C:${d.close} (${pct}%)`;
+      document.getElementById('lblMa10').textContent = `— MA10: ${d.ma10 ? d.ma10.toFixed(2) : '-'}`;
+      document.getElementById('lblMa20').textContent = `— MA20: ${d.ma20 ? d.ma20.toFixed(2) : '-'}`;
+      document.getElementById('lblMa50').textContent = `— MA50: ${d.ma50 ? d.ma50.toFixed(2) : '-'}`;
+      document.getElementById('lblVol').textContent = `■ Vol: ${fmtVol(d.volume)}`;
+      document.getElementById('lblVolMa').textContent = `— Vol MA20: ${d.vol_ma20 ? fmtVol(d.vol_ma20) : '-'}`;
+    }
+
+    chart.subscribeCrosshairMove((param) => {
+      if (!param.time || !lastData.length) return;
+      const d = lastData.find(x => x.date === param.time);
+      if (d) updateLegend(d);
+    });
+
+    async function loadSymbol(resetZoom = false) {
+      const input = document.getElementById('symbolInput');
+      currentSymbol = input.value.trim().toUpperCase() || 'VCB';
+      input.value = currentSymbol;
+
+      try {
+        const res = await fetch(`/api/ohlcv/${currentSymbol}?limit=200`);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const json = await res.json();
+        lastData = json.data;
+
+        candleSeries.setData(lastData.map(d => ({
+          time: d.date, open: d.open, high: d.high, low: d.low, close: d.close,
+        })));
+
+        const toLine = (key) =>
+          lastData.filter(d => d[key] !== null && d[key] !== undefined)
+                  .map(d => ({ time: d.date, value: d[key] }));
+
+        seriesMap.ma10.setData(toLine('ma10'));
+        seriesMap.ma20.setData(toLine('ma20'));
+        seriesMap.ma50.setData(toLine('ma50'));
+        seriesMap.vol_ma20.setData(toLine('vol_ma20'));
+
+        volumeSeries.setData(lastData.map(d => ({
+          time: d.date,
+          value: d.volume,
+          color: d.close >= d.open ? 'rgba(38, 166, 154, 0.5)' : 'rgba(239, 83, 80, 0.5)',
+        })));
+
+        if (resetZoom) chart.timeScale().fitContent();
+        updateLegend(lastData[lastData.length - 1]);
+
+        const t = new Date();
+        document.getElementById('statusText').textContent =
+          `Cập nhật lúc ${t.toLocaleTimeString('vi-VN')} (tự động 15s)`;
+      } catch (e) {
+        document.getElementById('statusText').textContent = 'Lỗi tải dữ liệu';
+      }
+    }
+
+    function setSymbol(sym) {
+      document.getElementById('symbolInput').value = sym;
+      loadSymbol(true);
+    }
+
+    window.addEventListener('resize', () => {
+      chart.applyOptions({ width: window.innerWidth, height: window.innerHeight - 132 });
+    });
+
+    // Tải lần đầu và tự cập nhật mỗi 15 giây (không reset zoom)
+    loadSymbol(true);
+    timer = setInterval(() => loadSymbol(false), 15000);
+  </script>
+</body>
+</html>
