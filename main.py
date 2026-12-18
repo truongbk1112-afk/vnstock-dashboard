@@ -1,12 +1,14 @@
 import json
 import time
 from datetime import datetime, time as dtime, timedelta, timezone
+from pathlib import Path
+from typing import Optional
+
+import httpx
+import pandas as pd
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from lotusmarket import fetchers
-import pandas as pd
-import holidays
 
 app = FastAPI(title="VN Stock MA & Volume Dashboard")
 
@@ -18,92 +20,150 @@ app.add_middleware(
 )
 
 VN_TZ = timezone(timedelta(hours=7))
-
-# Thư viện holidays có sẵn các ngày lễ VN (Tết Dương lịch, 30/4, 1/5, 2/9, Giỗ Tổ, 30 Tết, Mùng 1 Tết)
-_VN_HOLIDAYS_LIB = holidays.Vietnam(years=range(2025, 2031))
-
-# Bổ sung các ngày Tết kéo dài (mùng 2 - mùng 5) và ngày nghỉ bù/nối tiếp
-# ⚠️ CẬP NHẬT HÀNG NĂM theo thông báo nghỉ chính thức của HOSE/Chính phủ
-_EXTRA_HOLIDAYS = {
-    # Tết Bính Ngọ 2026 (mùng 1: 17/2/2026)
-    "2026-02-16", "2026-02-17", "2026-02-18", "2026-02-19", "2026-02-20",
-    # Tết Đinh Mùi 2027 (mùng 1: 6/2/2027, T7)
-    "2027-02-05", "2027-02-08", "2027-02-09", "2027-02-10", "2027-02-11", "2027-02-12",
-    # Tết Mậu Thân 2028 (mùng 1: 26/1/2028, T4)
-    "2028-01-24", "2028-01-25", "2028-01-26", "2028-01-27", "2028-01-28",
-    # Ví dụ ngày nghỉ bù (bổ sung khi có thông báo):
-    # "2027-05-03",  # nghỉ bù 1/5 rơi vào T7
-}
-
-def is_vn_holiday(d) -> bool:
-    if d in _VN_HOLIDAYS_LIB:
-        return True
-    if d.strftime("%Y-%m-%d") in _EXTRA_HOLIDAYS:
-        return True
-    return False
-
-def is_active_window_vn() -> bool:
-    now = datetime.now(VN_TZ)
-    if now.weekday() >= 5:
-        return False
-    if is_vn_holiday(now.date()):
-        return False
-    t = now.time()
-    return (dtime(8, 55) <= t < dtime(11, 35)) or (dtime(12, 55) <= t < dtime(15, 5))
-
-CACHE_TTL_ACTIVE = 1
-CACHE_TTL_IDLE = 3600
+UNIVERSE_FILE = Path("universe.json")
 _cache = {}
 
-@app.get("/api/ohlcv/{symbol}")
-def get_ohlcv(symbol: str, limit: int = 200, response: Response = None):
-    response.headers["Cache-Control"] = "no-store"
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+    "Accept": "application/json",
+    "Origin": "https://entrade.com.vn",
+    "Referer": "https://entrade.com.vn/",
+}
 
-    active = is_active_window_vn()
-    ttl = CACHE_TTL_ACTIVE if active else CACHE_TTL_IDLE
-    key = (symbol.upper(), limit)
-    now = time.time()
+# Mốc cập nhật: sau phiên sáng (11:35) và sau phiên chiều (15:05)
+def current_checkpoint_bucket(now: datetime) -> str:
+    if now.weekday() >= 5:
+        return now.strftime("%Y-%m-%d-closed")
+    t = now.time()
+    if t < dtime(11, 35):
+        return now.strftime("%Y-%m-%d-pre-morning")
+    if t < dtime(15, 5):
+        return now.strftime("%Y-%m-%d-post-morning")
+    return now.strftime("%Y-%m-%d-post-afternoon")
 
-    if key in _cache:
-        cached_at, cached_result = _cache[key]
-        if now - cached_at < ttl:
-            return cached_result
+def fetch_entrade_chart(symbol: str, resolution: str, days_back: int):
+    now = int(time.time())
+    start = now - days_back * 86400
+    url = f"https://services.entrade.com.vn/chart-api/v2/ohlc/stocks/{symbol}/history"
+    params = {"resolution": resolution, "from": start, "to": now}
+    with httpx.Client(timeout=20, headers=HEADERS) as client:
+        r = client.get(url, params=params)
+        r.raise_for_status()
+        data = r.json()
 
-    try:
-        history = fetchers.entrade_history(key[0], limit)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    t = data.get("t", [])
+    o = data.get("o", [])
+    h = data.get("h", [])
+    l = data.get("l", [])
+    c = data.get("c", [])
+    v = data.get("v", [])
+    rows = []
+    for i in range(len(t)):
+        rows.append({
+            "ts": int(t[i]),
+            "open": float(o[i]),
+            "high": float(h[i]),
+            "low": float(l[i]),
+            "close": float(c[i]),
+            "volume": float(v[i]),
+        })
+    return rows
 
-    if not history:
-        raise HTTPException(status_code=404, detail="Không tìm thấy dữ liệu mã này")
-
-    rows = [
-        {
-            "date": str(c.date),
-            "open": float(c.open),
-            "high": float(c.high),
-            "low": float(c.low),
-            "close": float(c.close),
-            "volume": float(c.volume),
-        }
-        for c in history
-    ]
-    df = pd.DataFrame(rows)
-    df["date"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
-
+def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
     df["ma10"] = df["close"].rolling(10).mean()
     df["ma20"] = df["close"].rolling(20).mean()
     df["ma50"] = df["close"].rolling(50).mean()
     df["vol_ma20"] = df["volume"].rolling(20).mean()
+    return df
 
-    records = json.loads(df.to_json(orient="records"))
+def aggregate_weekly(daily_rows: list) -> list:
+    if not daily_rows:
+        return []
+    df = pd.DataFrame(daily_rows)
+    df["dt"] = pd.to_datetime(df["ts"], unit="s", utc=True).dt.tz_convert(VN_TZ)
+    df["date_str"] = df["dt"].dt.strftime("%Y-%m-%d")
+    iso = df["dt"].dt.isocalendar()
+    df["iso_year"] = iso["year"]
+    df["iso_week"] = iso["week"]
+
+    agg = df.groupby(["iso_year", "iso_week"], sort=True).agg(
+        date=("date_str", "last"),
+        open=("open", "first"),
+        high=("high", "max"),
+        low=("low", "min"),
+        close=("close", "last"),
+        volume=("volume", "sum"),
+    ).reset_index(drop=True)
+    return agg
+
+@app.get("/api/universe")
+def get_universe():
+    if not UNIVERSE_FILE.exists():
+        return {"total": 0, "sectors": {}, "symbol_to_sector": {}, "updated_at": None}
+    return json.loads(UNIVERSE_FILE.read_text())
+
+@app.get("/api/ohlcv/{symbol}")
+def get_ohlcv(symbol: str, timeframe: str = "1D", limit: int = 200, response: Response = None):
+    response.headers["Cache-Control"] = "no-store"
+    sym = symbol.upper()
+    tf = timeframe.lower()
+    if tf not in ("1d", "1w", "5m"):
+        raise HTTPException(status_code=400, detail="timeframe phải là 1D, 1W hoặc 5m")
+
+    now = datetime.now(VN_TZ)
+    bucket = current_checkpoint_bucket(now)
+    cache_key = (sym, tf, limit, bucket)
+    if cache_key in _cache:
+        return _cache[cache_key]
+
+    try:
+        if tf == "1d":
+            raw = fetch_entrade_chart(sym, "1D", days_back=int(limit * 2.2) + 30)
+            df = pd.DataFrame(raw)
+            if df.empty:
+                raise HTTPException(status_code=404, detail="Không có dữ liệu ngày")
+            df["date"] = pd.to_datetime(df["ts"], unit="s", utc=True).dt.tz_convert(VN_TZ).dt.strftime("%Y-%m-%d")
+            df = df.drop_duplicates(subset=["date"], keep="last").sort_values("date")
+            df = df.tail(limit).reset_index(drop=True)
+            df = add_indicators(df)
+
+        elif tf == "1w":
+            # Lấy đủ nến ngày (~5 năm) để gộp tuần và có đủ MA50 tuần
+            raw = fetch_entrade_chart(sym, "1D", days_back=max(1800, limit * 7 + 400))
+            weekly = aggregate_weekly(raw)
+            if weekly.empty:
+                raise HTTPException(status_code=404, detail="Không có dữ liệu tuần")
+            df = weekly.tail(limit).reset_index(drop=True)
+            df = add_indicators(df)
+
+        else:  # 5m
+            raw = fetch_entrade_chart(sym, "5", days_back=14)
+            df = pd.DataFrame(raw)
+            if df.empty:
+                raise HTTPException(status_code=404, detail="Không có dữ liệu 5 phút")
+            df["dt_vn"] = pd.to_datetime(df["ts"], unit="s", utc=True).dt.tz_convert(VN_TZ)
+            df["date"] = df["dt_vn"].dt.strftime("%Y-%m-%d %H:%M")
+            df = df.drop_duplicates(subset=["ts"], keep="last").sort_values("ts")
+            df = df.tail(limit).reset_index(drop=True)
+            df = add_indicators(df)
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+    records = json.loads(df.where(pd.notnull(df), None).to_json(orient="records"))
+    universe = json.loads(UNIVERSE_FILE.read_text()) if UNIVERSE_FILE.exists() else {}
+    sector = universe.get("symbol_to_sector", {}).get(sym, "")
+
     result = {
-        "symbol": key[0],
-        "market_open": active,
-        "updated_at": int(now * 1000),
+        "symbol": sym,
+        "sector": sector,
+        "timeframe": timeframe,
+        "updated_at": int(time.time() * 1000),
         "data": records,
     }
-    _cache[key] = (now, result)
+    _cache[cache_key] = result
     return result
 
 @app.get("/")

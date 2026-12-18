@@ -3,38 +3,44 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VN Stock - MA & Volume</title>
+  <title>VN Stock - Phân tích MA & Volume</title>
   <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
   <style>
     body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #131722; color: #d1d4dc; }
-    .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 16px; background: #1e222d; border-bottom: 1px solid #2a2e39; }
-    .toolbar input { background: #2a2e39; border: 1px solid #363a45; color: #fff; padding: 6px 10px; border-radius: 6px; width: 90px; text-transform: uppercase; font-weight: 600; }
-    .toolbar button { background: #2962ff; border: none; color: #fff; padding: 7px 14px; border-radius: 6px; cursor: pointer; font-weight: 600; }
-    .quick-symbols button { background: #2a2e39; color: #d1d4dc; padding: 5px 10px; font-size: 13px; }
-    .status { margin-left: auto; font-size: 12px; color: #9aa0aa; display: flex; align-items: center; gap: 8px; }
-    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #26a69a; margin-right: 4px; }
-    .dot.closed { background: #888; }
-    .pause-btn { background: #2a2e39 !important; padding: 5px 10px !important; font-size: 12px !important; }
-    .legend { display: flex; flex-wrap: wrap; gap: 14px; padding: 8px 16px; font-size: 13px; background: #131722; border-bottom: 1px solid #1e222d; user-select: none; }
-    .legend span.item { cursor: pointer; font-weight: 600; opacity: 1; transition: opacity 0.15s; }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; background: #1e222d; border-bottom: 1px solid #2a2e39; }
+    select, button {
+      background: #2a2e39; border: 1px solid #363a45; color: #fff;
+      padding: 6px 10px; border-radius: 6px; font-size: 13px; font-weight: 600;
+    }
+    button { cursor: pointer; }
+    button.tf-btn.active { background: #2962ff; border-color: #2962ff; }
+    button.refresh-btn { background: #2962ff; border-color: #2962ff; }
+    #sectorSelect { max-width: 190px; }
+    #symbolSelect { max-width: 160px; text-transform: uppercase; }
+    .spacer { flex: 1; }
+    .status { font-size: 12px; color: #9aa0aa; display: flex; align-items: center; gap: 6px; }
+    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #26a69a; }
+    .dot.off { background: #888; }
+    .legend { display: flex; flex-wrap: wrap; gap: 14px; padding: 8px 14px; font-size: 13px; background: #131722; border-bottom: 1px solid #1e222d; user-select: none; }
+    .legend span.item { cursor: pointer; font-weight: 600; }
     .legend span.item.off { opacity: 0.35; text-decoration: line-through; }
-    #chart { width: 100vw; height: calc(100vh - 132px); }
+    #chart { width: 100vw; height: calc(100vh - 96px); }
   </style>
 </head>
 <body>
   <div class="toolbar">
-    <input id="symbolInput" value="VCB" />
-    <button onclick="loadSymbol(true)">Xem</button>
-    <div class="quick-symbols">
-      <button onclick="setSymbol('VCB')">VCB</button>
-      <button onclick="setSymbol('FPT')">FPT</button>
-      <button onclick="setSymbol('HPG')">HPG</button>
-      <button onclick="setSymbol('VNM')">VNM</button>
-      <button onclick="setSymbol('SSI')">SSI</button>
-    </div>
-    <button id="pauseBtn" class="pause-btn" onclick="toggleAutoRefresh()">⏸ Tạm dừng</button>
+    <select id="sectorSelect" onchange="onSectorChange()"></select>
+    <select id="symbolSelect" onchange="onSymbolChange()"></select>
+
+    <button class="tf-btn active" id="tf1D" onclick="setTimeframe('1D')">Ngày</button>
+    <button class="tf-btn" id="tf1W" onclick="setTimeframe('1W')">Tuần</button>
+    <button class="tf-btn" id="tf5m" onclick="setTimeframe('5m')">5 Phút</button>
+
+    <button class="refresh-btn" onclick="manualRefresh()">↻ Cập nhật</button>
+
+    <div class="spacer"></div>
     <div class="status">
-      <span id="statusDot" class="dot"></span>
+      <span id="statusDot" class="dot off"></span>
       <span id="statusText">Đang tải...</span>
     </div>
   </div>
@@ -51,35 +57,27 @@
   <div id="chart"></div>
 
   <script>
-    const POLL_OPEN_MS = 2000;
-
-    // Danh sách ngày nghỉ chứng khoán VN (lễ cứng + Tết + ngày nghỉ bù)
-    // ⚠️ CẬP NHẬT HÀNG NĂM (đặc biệt khối Tết) theo thông báo chính thức của HOSE
+    // Danh sách ngày nghỉ VN (cập nhật hàng năm khi có lịch chính thức)
     const VN_HOLIDAYS = new Set([
-      // 2026
       '2026-01-01',
-      '2026-02-16', '2026-02-17', '2026-02-18', '2026-02-19', '2026-02-20',
-      '2026-04-27', // Giỗ Tổ Hùng Vương (bù nếu rơi CN)
-      '2026-04-30', '2026-05-01',
-      '2026-09-02',
-      // 2027
+      '2026-02-16','2026-02-17','2026-02-18','2026-02-19','2026-02-20',
+      '2026-04-27','2026-04-30','2026-05-01','2026-09-02',
       '2027-01-01',
-      '2027-02-05', '2027-02-08', '2027-02-09', '2027-02-10', '2027-02-11', '2027-02-12',
-      '2027-04-16', // Giỗ Tổ Hùng Vương dự kiến
-      '2027-04-30', '2027-05-03',
-      '2027-09-02', '2027-09-03',
-      // 2028
+      '2027-02-05','2027-02-08','2027-02-09','2027-02-10','2027-02-11','2027-02-12',
+      '2027-04-16','2027-04-30','2027-05-03','2027-09-02','2027-09-03',
       '2028-01-01',
-      '2028-01-24', '2028-01-25', '2028-01-26', '2028-01-27', '2028-01-28',
-      '2028-04-04', // Giỗ Tổ dự kiến
-      '2028-05-01', '2028-05-02',
-      '2028-09-02',
+      '2028-01-24','2028-01-25','2028-01-26','2028-01-27','2028-01-28',
+      '2028-04-04','2028-05-01','2028-05-02','2028-09-02'
     ]);
 
-    function isVnHoliday(d) {
-      const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,'0')}-${String(d.getUTCDate()).padStart(2,'0')}`;
-      return VN_HOLIDAYS.has(key);
-    }
+    let currentSymbol = 'VCB';
+    let currentTimeframe = '1D';
+    let lastData = [];
+    let hoverKey = null;
+    let nextTimer = null;
+    let universe = { sectors: {}, symbol_to_sector: {} };
+
+    const visible = { ma10: true, ma20: true, ma50: true, vol_ma20: true };
 
     const chartContainer = document.getElementById('chart');
     const chart = LightweightCharts.createChart(chartContainer, {
@@ -87,7 +85,17 @@
       grid: { vertLines: { color: '#1e222d' }, horzLines: { color: '#1e222d' } },
       crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
       rightPriceScale: { borderColor: '#2a2e39', scaleMargins: { top: 0.08, bottom: 0.28 } },
-      timeScale: { borderColor: '#2a2e39', timeVisible: true },
+      timeScale: { borderColor: '#2a2e39', timeVisible: true, secondsVisible: false },
+      localization: {
+        timeFormatter: (ts) => {
+          const d = new Date((ts + 7 * 3600) * 1000);
+          const dd = String(d.getUTCDate()).padStart(2, '0');
+          const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+          const hh = String(d.getUTCHours()).padStart(2, '0');
+          const mi = String(d.getUTCMinutes()).padStart(2, '0');
+          return `${dd}/${mm} ${hh}:${mi}`;
+        }
+      }
     });
 
     const candleSeries = chart.addCandlestickSeries({
@@ -107,13 +115,139 @@
     });
     chart.priceScale('volume').applyOptions({ scaleMargins: { top: 0.75, bottom: 0 } });
 
-    const visible = { ma10: true, ma20: true, ma50: true, vol_ma20: true };
-    let currentSymbol = 'VCB';
-    let lastData = [];
-    let pollTimer = null;
-    let isFetching = false;
-    let userPaused = false;
-    let hoverTime = null;
+    function nowVn() { return new Date(Date.now() + 7 * 3600 * 1000); }
+
+    function vnDateTimeString() {
+      const d = nowVn();
+      const hh = String(d.getUTCHours()).padStart(2, '0');
+      const mm = String(d.getUTCMinutes()).padStart(2, '0');
+      const ss = String(d.getUTCSeconds()).padStart(2, '0');
+      const dd = String(d.getUTCDate()).padStart(2, '0');
+      const mo = String(d.getUTCMonth() + 1).padStart(2, '0');
+      return `${dd}/${mo} ${hh}:${mm}:${ss}`;
+    }
+
+    function isHoliday(dUtcVn) {
+      const key = `${dUtcVn.getUTCFullYear()}-${String(dUtcVn.getUTCMonth()+1).padStart(2,'0')}-${String(dUtcVn.getUTCDate()).padStart(2,'0')}`;
+      return VN_HOLIDAYS.has(key);
+    }
+
+    // Tính ms đến mốc cập nhật kế tiếp (11:35 hoặc 15:05 giờ VN ngày làm việc)
+    function msUntilNextCheckpoint() {
+      const d = nowVn();
+      const curMs = (d.getUTCHours()*3600 + d.getUTCMinutes()*60 + d.getUTCSeconds())*1000 + d.getUTCMilliseconds();
+      const dow = d.getUTCDay();
+      const holiday = isHoliday(d);
+      const isTradingDay = dow >= 1 && dow <= 5 && !holiday;
+
+      if (isTradingDay) {
+        const t1135 = (11*60 + 35) * 60 * 1000;
+        const t1505 = (15*60 + 5) * 60 * 1000;
+        if (curMs < t1135) return t1135 - curMs;
+        if (curMs < t1505) return t1505 - curMs;
+      }
+
+      for (let i = 1; i <= 60; i++) {
+        const next = new Date(d.getTime() + i * 86400000);
+        const ndw = next.getUTCDay();
+        if (ndw >= 1 && ndw <= 5 && !isHoliday(next)) {
+          const t1135 = (11*60 + 35) * 60 * 1000;
+          return i * 86400000 - curMs + t1135;
+        }
+      }
+      return 86400000;
+    }
+
+    function scheduleNextCheckpoint() {
+      clearTimeout(nextTimer);
+      const waitMs = msUntilNextCheckpoint();
+      nextTimer = setTimeout(() => {
+        loadData(true);
+      }, waitMs);
+    }
+
+    function setStatus(text, isOpen) {
+      document.getElementById('statusDot').className = 'dot' + (isOpen ? '' : ' off');
+      document.getElementById('statusText').textContent = text;
+    }
+
+    async function loadUniverse() {
+      const res = await fetch('/api/universe');
+      universe = await res.json();
+      const sectorSel = document.getElementById('sectorSelect');
+      sectorSel.innerHTML = '<option value="__ALL__">Tất cả ngành (' + (universe.total || 0) + ' mã)</option>';
+
+      for (const [sec, syms] of Object.entries(universe.sectors || {})) {
+        const opt = document.createElement('option');
+        opt.value = sec;
+        opt.textContent = `${sec} (${syms.length})`;
+        sectorSel.appendChild(opt);
+      }
+      populateSymbolSelect('__ALL__');
+    }
+
+    function populateSymbolSelect(selectedSector) {
+      const symSel = document.getElementById('symbolSelect');
+      symSel.innerHTML = '';
+      const sectors = universe.sectors || {};
+      const allSyms = Object.values(sectors).flat().sort();
+
+      if (!allSyms.length) {
+        const opt = document.createElement('option');
+        opt.value = 'VCB'; opt.textContent = 'VCB';
+        symSel.appendChild(opt);
+        return;
+      }
+
+      if (selectedSector === '__ALL__') {
+        for (const [sec, syms] of Object.entries(sectors)) {
+          const grp = document.createElement('optgroup');
+          grp.label = sec;
+          syms.forEach(s => {
+            const opt = document.createElement('option');
+            opt.value = s; opt.textContent = s;
+            grp.appendChild(opt);
+          });
+          symSel.appendChild(grp);
+        }
+      } else {
+        (sectors[selectedSector] || []).forEach(s => {
+          const opt = document.createElement('option');
+          opt.value = s; opt.textContent = s;
+          symSel.appendChild(opt);
+        });
+      }
+
+      // Chọn mã mặc định
+      if ([...symSel.options].some(o => o.value === currentSymbol)) {
+        symSel.value = currentSymbol;
+      } else if (symSel.options.length) {
+        currentSymbol = symSel.options[0].value;
+        symSel.value = currentSymbol;
+      }
+    }
+
+    function onSectorChange() {
+      const sec = document.getElementById('sectorSelect').value;
+      populateSymbolSelect(sec);
+      onSymbolChange();
+    }
+
+    function onSymbolChange() {
+      currentSymbol = document.getElementById('symbolSelect').value;
+      loadData(true);
+    }
+
+    function setTimeframe(tf) {
+      currentTimeframe = tf;
+      document.querySelectorAll('.tf-btn').forEach(b => b.classList.remove('active'));
+      document.getElementById(tf === '1D' ? 'tf1D' : tf === '1W' ? 'tf1W' : 'tf5m').classList.add('active');
+      loadData(true);
+    }
+
+    function manualRefresh() {
+      loadData(true);
+    }
 
     function toggleSeries(key) {
       visible[key] = !visible[key];
@@ -123,64 +257,14 @@
     }
 
     function fmtVol(v) {
+      if (v == null) return '-';
       if (v >= 1e6) return (v / 1e6).toFixed(2) + 'M';
       if (v >= 1e3) return (v / 1e3).toFixed(1) + 'K';
       return Math.round(v).toString();
     }
 
-    function nowVn() {
-      return new Date(Date.now() + 7 * 3600 * 1000);
-    }
-
-    function vnTimeString() {
-      const d = nowVn();
-      const hh = String(d.getUTCHours()).padStart(2, '0');
-      const mm = String(d.getUTCMinutes()).padStart(2, '0');
-      const ss = String(d.getUTCSeconds()).padStart(2, '0');
-      return `${hh}:${mm}:${ss}`;
-    }
-
-    function getSessionState() {
-      const d = nowVn();
-      const dow = d.getUTCDay();
-      const mins = d.getUTCHours() * 60 + d.getUTCMinutes();
-
-      if (dow === 0 || dow === 6) {
-        return { mode: 'closed', label: 'Cuối tuần · Dừng cập nhật' };
-      }
-      if (isVnHoliday(d)) {
-        return { mode: 'closed', label: 'Ngày lễ · Dừng cập nhật' };
-      }
-      if ((mins >= 535 && mins < 695) || (mins >= 775 && mins < 905)) {
-        return { mode: 'open', label: 'Trong phiên (2s)' };
-      }
-      if (mins >= 695 && mins < 775) {
-        return { mode: 'closed', label: 'Nghỉ trưa · Dừng cập nhật' };
-      }
-      return { mode: 'closed', label: 'Ngoài phiên · Dừng cập nhật' };
-    }
-
-    // Tìm mốc 08:55 hoặc 12:55 của ngày làm việc kế tiếp (bỏ qua cuối tuần + ngày lễ)
-    function msUntilNextWindow() {
-      const d = nowVn();
-      const curMs = (d.getUTCHours() * 3600 + d.getUTCMinutes() * 60 + d.getUTCSeconds()) * 1000 + d.getUTCMilliseconds();
-      const todayDow = d.getUTCDay();
-      const todayWeekday = todayDow >= 1 && todayDow <= 5;
-      const todayHoliday = isVnHoliday(d);
-
-      if (todayWeekday && !todayHoliday) {
-        if (curMs < 535 * 60 * 1000) return 535 * 60 * 1000 - curMs;
-        if (curMs >= 695 * 60 * 1000 && curMs < 775 * 60 * 1000) return 775 * 60 * 1000 - curMs;
-      }
-
-      for (let daysAhead = 1; daysAhead <= 60; daysAhead++) {
-        const next = new Date(d.getTime() + daysAhead * 86400000);
-        const ndw = next.getUTCDay();
-        if (ndw >= 1 && ndw <= 5 && !isVnHoliday(next)) {
-          return daysAhead * 86400000 - curMs + 535 * 60 * 1000;
-        }
-      }
-      return 86400000; // fallback
+    function itemKey(d) {
+      return currentTimeframe === '5m' ? d.ts : d.date;
     }
 
     function updateLegend(d) {
@@ -188,150 +272,83 @@
       const c = d.close, o = d.open;
       const pct = o ? ((c - o) / o * 100).toFixed(2) : '0.00';
       document.getElementById('lblCandle').textContent = `■ O:${d.open} H:${d.high} L:${d.low} C:${d.close} (${pct}%)`;
-      document.getElementById('lblMa10').textContent = `— MA10: ${d.ma10 ? d.ma10.toFixed(2) : '-'}`;
-      document.getElementById('lblMa20').textContent = `— MA20: ${d.ma20 ? d.ma20.toFixed(2) : '-'}`;
-      document.getElementById('lblMa50').textContent = `— MA50: ${d.ma50 ? d.ma50.toFixed(2) : '-'}`;
+      document.getElementById('lblMa10').textContent = `— MA10: ${d.ma10 != null ? d.ma10.toFixed(2) : '-'}`;
+      document.getElementById('lblMa20').textContent = `— MA20: ${d.ma20 != null ? d.ma20.toFixed(2) : '-'}`;
+      document.getElementById('lblMa50').textContent = `— MA50: ${d.ma50 != null ? d.ma50.toFixed(2) : '-'}`;
       document.getElementById('lblVol').textContent = `■ Vol: ${fmtVol(d.volume)}`;
-      document.getElementById('lblVolMa').textContent = `— Vol MA20: ${d.vol_ma20 ? fmtVol(d.vol_ma20) : '-'}`;
+      document.getElementById('lblVolMa').textContent = `— Vol MA20: ${d.vol_ma20 != null ? fmtVol(d.vol_ma20) : '-'}`;
     }
 
     chart.subscribeCrosshairMove((param) => {
       if (!param.time) {
-        hoverTime = null;
+        hoverKey = null;
         if (lastData.length) updateLegend(lastData[lastData.length - 1]);
         return;
       }
-      hoverTime = param.time;
-      const d = lastData.find(x => x.date === param.time);
+      hoverKey = param.time;
+      const d = lastData.find(x => itemKey(x) === param.time);
       if (d) updateLegend(d);
     });
 
-    function setFullData(data) {
+    function renderData(data) {
       candleSeries.setData(data.map(d => ({
-        time: d.date, open: d.open, high: d.high, low: d.low, close: d.close,
+        time: itemKey(d),
+        open: d.open, high: d.high, low: d.low, close: d.close,
       })));
-      const toLine = (key) => data.filter(d => d[key] !== null && d[key] !== undefined)
-                                   .map(d => ({ time: d.date, value: d[key] }));
+
+      const toLine = (key) =>
+        data.filter(d => d[key] != null).map(d => ({ time: itemKey(d), value: d[key] }));
+
       seriesMap.ma10.setData(toLine('ma10'));
       seriesMap.ma20.setData(toLine('ma20'));
       seriesMap.ma50.setData(toLine('ma50'));
       seriesMap.vol_ma20.setData(toLine('vol_ma20'));
+
       volumeSeries.setData(data.map(d => ({
-        time: d.date, value: d.volume,
+        time: itemKey(d),
+        value: d.volume,
         color: d.close >= d.open ? 'rgba(38, 166, 154, 0.5)' : 'rgba(239, 83, 80, 0.5)',
       })));
+
+      chart.timeScale().fitContent();
     }
 
-    function updateLastCandle(data) {
-      const d = data[data.length - 1];
-      candleSeries.update({ time: d.date, open: d.open, high: d.high, low: d.low, close: d.close });
-      volumeSeries.update({
-        time: d.date, value: d.volume,
-        color: d.close >= d.open ? 'rgba(38, 166, 154, 0.5)' : 'rgba(239, 83, 80, 0.5)',
-      });
-      if (d.ma10 != null) seriesMap.ma10.update({ time: d.date, value: d.ma10 });
-      if (d.ma20 != null) seriesMap.ma20.update({ time: d.date, value: d.ma20 });
-      if (d.ma50 != null) seriesMap.ma50.update({ time: d.date, value: d.ma50 });
-      if (d.vol_ma20 != null) seriesMap.vol_ma20.update({ time: d.date, value: d.vol_ma20 });
-    }
-
-    function setStatus(mode, text) {
-      const dot = document.getElementById('statusDot');
-      dot.className = 'dot' + (mode === 'open' ? '' : ' closed');
-      document.getElementById('statusText').textContent = `${text} · ${vnTimeString()} giờ VN`;
-    }
-
-    function scheduleNext() {
-      clearTimeout(pollTimer);
-      if (userPaused) return;
-
-      const s = getSessionState();
-      if (s.mode === 'open') {
-        pollTimer = setTimeout(() => loadSymbol(false), POLL_OPEN_MS);
-      } else {
-        pollTimer = setTimeout(() => loadSymbol(false), msUntilNextWindow());
-      }
-    }
-
-    async function loadSymbol(resetZoom = false) {
-      if (isFetching) return;
-      isFetching = true;
-
-      const input = document.getElementById('symbolInput');
-      currentSymbol = input.value.trim().toUpperCase() || 'VCB';
-      input.value = currentSymbol;
-
+    async function loadData(resetZoom = false) {
+      setStatus('Đang tải ' + currentSymbol + ' (' + currentTimeframe + ')...', false);
       try {
-        const res = await fetch(`/api/ohlcv/${currentSymbol}?limit=200`, { cache: 'no-store' });
+        const res = await fetch(`/api/ohlcv/${currentSymbol}?timeframe=${currentTimeframe}&limit=200`, { cache: 'no-store' });
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const json = await res.json();
-        const data = json.data;
+        lastData = json.data || [];
+        hoverKey = null;
+        renderData(lastData);
+        if (lastData.length) updateLegend(lastData[lastData.length - 1]);
 
-        const sameLastDay =
-          lastData.length === data.length &&
-          lastData.length > 0 &&
-          lastData[lastData.length - 1].date === data[data.length - 1].date;
-
-        if (resetZoom || !sameLastDay) {
-          setFullData(data);
-          if (resetZoom) chart.timeScale().fitContent();
-        } else {
-          updateLastCandle(data);
-        }
-        lastData = data;
-
-        if (!hoverTime) updateLegend(lastData[lastData.length - 1]);
-
-        const s = getSessionState();
-        setStatus(s.mode, userPaused ? 'Đã tạm dừng' : s.label);
+        const tfLabel = currentTimeframe === '1D' ? 'Ngày' : currentTimeframe === '1W' ? 'Tuần' : '5 phút';
+        setStatus(`Cập nhật ${vnDateTimeString()} · ${currentSymbol} (${json.sector || '—'}) · ${tfLabel}`, true);
+        scheduleNextCheckpoint();
       } catch (e) {
-        setStatus('closed', 'Lỗi tải dữ liệu');
-        isFetching = false;
-        pollTimer = setTimeout(() => loadSymbol(false), 10000);
-        return;
-      }
-
-      isFetching = false;
-      scheduleNext();
-    }
-
-    function toggleAutoRefresh() {
-      userPaused = !userPaused;
-      const btn = document.getElementById('pauseBtn');
-      if (userPaused) {
-        btn.textContent = '▶ Tiếp tục';
-        clearTimeout(pollTimer);
-        setStatus('closed', 'Đã tạm dừng');
-      } else {
-        btn.textContent = '⏸ Tạm dừng';
-        loadSymbol(false);
+        setStatus('Lỗi tải dữ liệu (' + vnDateTimeString() + ')', false);
+        scheduleNextCheckpoint();
       }
     }
-
-    function setSymbol(sym) {
-      document.getElementById('symbolInput').value = sym;
-      lastData = [];
-      hoverTime = null;
-      loadSymbol(true);
-    }
-
-    document.addEventListener('visibilitychange', () => {
-      if (!document.hidden && !userPaused) {
-        const s = getSessionState();
-        if (s.mode === 'open') {
-          loadSymbol(false);
-        } else {
-          setStatus(s.mode, s.label);
-          scheduleNext();
-        }
-      }
-    });
 
     window.addEventListener('resize', () => {
-      chart.applyOptions({ width: window.innerWidth, height: window.innerHeight - 132 });
+      chart.applyOptions({ width: window.innerWidth, height: window.innerHeight - 96 });
     });
 
-    loadSymbol(true);
+    // Khởi động
+    (async () => {
+      await loadUniverse();
+      const symSel = document.getElementById('symbolSelect');
+      if ([...symSel.options].some(o => o.value === currentSymbol)) {
+        symSel.value = currentSymbol;
+      } else if (symSel.options.length) {
+        currentSymbol = symSel.options[0].value;
+        symSel.value = currentSymbol;
+      }
+      loadData(true);
+    })();
   </script>
 </body>
 </html>
