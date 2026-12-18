@@ -21,6 +21,7 @@
     .status { font-size: 12px; color: #9aa0aa; display: flex; align-items: center; gap: 6px; }
     .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #26a69a; }
     .dot.off { background: #888; }
+    .dot.warn { background: #ff9800; }
     .legend { display: flex; flex-wrap: wrap; gap: 14px; padding: 8px 14px; font-size: 13px; background: #131722; border-bottom: 1px solid #1e222d; user-select: none; }
     .legend span.item { cursor: pointer; font-weight: 600; }
     .legend span.item.off { opacity: 0.35; text-decoration: line-through; }
@@ -57,7 +58,6 @@
   <div id="chart"></div>
 
   <script>
-    // Danh sách ngày nghỉ VN (cập nhật hàng năm khi có lịch chính thức)
     const VN_HOLIDAYS = new Set([
       '2026-01-01',
       '2026-02-16','2026-02-17','2026-02-18','2026-02-19','2026-02-20',
@@ -76,6 +76,7 @@
     let hoverKey = null;
     let nextTimer = null;
     let universe = { sectors: {}, symbol_to_sector: {} };
+    let loadSeq = 0;
 
     const visible = { ma10: true, ma20: true, ma50: true, vol_ma20: true };
 
@@ -86,16 +87,6 @@
       crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
       rightPriceScale: { borderColor: '#2a2e39', scaleMargins: { top: 0.08, bottom: 0.28 } },
       timeScale: { borderColor: '#2a2e39', timeVisible: true, secondsVisible: false },
-      localization: {
-        timeFormatter: (ts) => {
-          const d = new Date((ts + 7 * 3600) * 1000);
-          const dd = String(d.getUTCDate()).padStart(2, '0');
-          const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
-          const hh = String(d.getUTCHours()).padStart(2, '0');
-          const mi = String(d.getUTCMinutes()).padStart(2, '0');
-          return `${dd}/${mm} ${hh}:${mi}`;
-        }
-      }
     });
 
     const candleSeries = chart.addCandlestickSeries({
@@ -132,7 +123,6 @@
       return VN_HOLIDAYS.has(key);
     }
 
-    // Tính ms đến mốc cập nhật kế tiếp (11:35 hoặc 15:05 giờ VN ngày làm việc)
     function msUntilNextCheckpoint() {
       const d = nowVn();
       const curMs = (d.getUTCHours()*3600 + d.getUTCMinutes()*60 + d.getUTCSeconds())*1000 + d.getUTCMilliseconds();
@@ -160,23 +150,48 @@
 
     function scheduleNextCheckpoint() {
       clearTimeout(nextTimer);
-      const waitMs = msUntilNextCheckpoint();
-      nextTimer = setTimeout(() => {
-        loadData(true);
-      }, waitMs);
+      nextTimer = setTimeout(() => loadData(true), msUntilNextCheckpoint());
     }
 
-    function setStatus(text, isOpen) {
-      document.getElementById('statusDot').className = 'dot' + (isOpen ? '' : ' off');
+    function setStatus(text, mode = 'ok') {
+      const dot = document.getElementById('statusDot');
+      dot.className = 'dot' + (mode === 'ok' ? '' : mode === 'warn' ? ' warn' : ' off');
       document.getElementById('statusText').textContent = text;
     }
 
+    async function fetchJsonWithRetry(url, maxAttempts = 5) {
+      let lastErr = null;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          const res = await fetch(url, { cache: 'no-store' });
+          if (res.ok) return await res.json();
+          lastErr = new Error('HTTP ' + res.status);
+          if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+            break;
+          }
+        } catch (e) {
+          lastErr = e;
+        }
+        if (attempt < maxAttempts) {
+          setStatus(`Đang đánh thức server / thử lại (${attempt}/${maxAttempts})...`, 'warn');
+          await new Promise(r => setTimeout(r, 3000));
+        }
+      }
+      throw lastErr || new Error('Fetch failed');
+    }
+
     async function loadUniverse() {
-      const res = await fetch('/api/universe');
-      universe = await res.json();
+      try {
+        const data = await fetchJsonWithRetry('/api/universe', 3);
+        if (data && data.sectors) {
+          universe = data;
+        }
+      } catch (e) {
+        console.warn('Không tải được universe', e);
+      }
+
       const sectorSel = document.getElementById('sectorSelect');
       sectorSel.innerHTML = '<option value="__ALL__">Tất cả ngành (' + (universe.total || 0) + ' mã)</option>';
-
       for (const [sec, syms] of Object.entries(universe.sectors || {})) {
         const opt = document.createElement('option');
         opt.value = sec;
@@ -218,7 +233,6 @@
         });
       }
 
-      // Chọn mã mặc định
       if ([...symSel.options].some(o => o.value === currentSymbol)) {
         symSel.value = currentSymbol;
       } else if (symSel.options.length) {
@@ -245,9 +259,7 @@
       loadData(true);
     }
 
-    function manualRefresh() {
-      loadData(true);
-    }
+    function manualRefresh() { loadData(true); }
 
     function toggleSeries(key) {
       visible[key] = !visible[key];
@@ -291,10 +303,12 @@
     });
 
     function renderData(data) {
-      candleSeries.setData(data.map(d => ({
-        time: itemKey(d),
-        open: d.open, high: d.high, low: d.low, close: d.close,
-      })));
+      const candles = data
+        .filter(d => d.open != null && d.high != null && d.low != null && d.close != null)
+        .map(d => ({ time: itemKey(d), open: d.open, high: d.high, low: d.low, close: d.close }));
+      if (!candles.length) throw new Error('Không có nến hợp lệ');
+
+      candleSeries.setData(candles);
 
       const toLine = (key) =>
         data.filter(d => d[key] != null).map(d => ({ time: itemKey(d), value: d[key] }));
@@ -306,7 +320,7 @@
 
       volumeSeries.setData(data.map(d => ({
         time: itemKey(d),
-        value: d.volume,
+        value: d.volume || 0,
         color: d.close >= d.open ? 'rgba(38, 166, 154, 0.5)' : 'rgba(239, 83, 80, 0.5)',
       })));
 
@@ -314,21 +328,29 @@
     }
 
     async function loadData(resetZoom = false) {
-      setStatus('Đang tải ' + currentSymbol + ' (' + currentTimeframe + ')...', false);
+      const seq = ++loadSeq;
+      const sym = currentSymbol;
+      const tf = currentTimeframe;
+      setStatus(`Đang tải ${sym} (${tf})...`, 'warn');
+
       try {
-        const res = await fetch(`/api/ohlcv/${currentSymbol}?timeframe=${currentTimeframe}&limit=200`, { cache: 'no-store' });
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        const json = await res.json();
-        lastData = json.data || [];
+        const json = await fetchJsonWithRetry(`/api/ohlcv/${sym}?timeframe=${tf}&limit=200`, 5);
+        if (seq !== loadSeq) return;
+
+        const data = json.data || [];
+        if (!data.length) throw new Error('Dữ liệu rỗng');
+
+        lastData = data;
         hoverKey = null;
         renderData(lastData);
-        if (lastData.length) updateLegend(lastData[lastData.length - 1]);
+        updateLegend(lastData[lastData.length - 1]);
 
-        const tfLabel = currentTimeframe === '1D' ? 'Ngày' : currentTimeframe === '1W' ? 'Tuần' : '5 phút';
-        setStatus(`Cập nhật ${vnDateTimeString()} · ${currentSymbol} (${json.sector || '—'}) · ${tfLabel}`, true);
+        const tfLabel = tf === '1D' ? 'Ngày' : tf === '1W' ? 'Tuần' : '5 phút';
+        setStatus(`Cập nhật ${vnDateTimeString()} · ${sym} (${json.sector || '—'}) · ${tfLabel}`, 'ok');
         scheduleNextCheckpoint();
       } catch (e) {
-        setStatus('Lỗi tải dữ liệu (' + vnDateTimeString() + ')', false);
+        if (seq !== loadSeq) return;
+        setStatus(`Lỗi tải dữ liệu (${e.message || e}) · ${vnDateTimeString()}`, 'off');
         scheduleNextCheckpoint();
       }
     }
@@ -337,8 +359,8 @@
       chart.applyOptions({ width: window.innerWidth, height: window.innerHeight - 96 });
     });
 
-    // Khởi động
     (async () => {
+      setStatus('Đang khởi động, chờ server phản hồi...', 'warn');
       await loadUniverse();
       const symSel = document.getElementById('symbolSelect');
       if ([...symSel.options].some(o => o.value === currentSymbol)) {
