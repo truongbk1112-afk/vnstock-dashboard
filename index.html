@@ -3,29 +3,107 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VN Stock - Phân tích MA & Volume</title>
+  <title>VN Stock VSA Dashboard</title>
   <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
   <style>
-    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #131722; color: #d1d4dc; }
-    .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; background: #1e222d; border-bottom: 1px solid #2a2e39; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #ffffff; color: #222; overflow: hidden; }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; background: #f7f7f7; border-bottom: 1px solid #dddddd; }
     select, button {
-      background: #2a2e39; border: 1px solid #363a45; color: #fff;
+      background: #ffffff; border: 1px solid #cccccc; color: #222;
       padding: 6px 10px; border-radius: 6px; font-size: 13px; font-weight: 600;
     }
     button { cursor: pointer; }
-    button.tf-btn.active { background: #2962ff; border-color: #2962ff; }
-    button.refresh-btn { background: #2962ff; border-color: #2962ff; }
-    #sectorSelect { max-width: 190px; }
-    #symbolSelect { max-width: 160px; text-transform: uppercase; }
+    button.tf-btn.active { background: #2962ff; border-color: #2962ff; color: #fff; }
+    button.refresh-btn { background: #2962ff; border-color: #2962ff; color: #fff; }
+    #sectorSelect { max-width: 220px; }
+    #symbolSelect { max-width: 190px; text-transform: uppercase; }
     .spacer { flex: 1; }
-    .status { font-size: 12px; color: #9aa0aa; display: flex; align-items: center; gap: 6px; }
+    .status { font-size: 12px; color: #666; display: flex; align-items: center; gap: 6px; }
     .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #26a69a; }
-    .dot.off { background: #888; }
+    .dot.off { background: #999; }
     .dot.warn { background: #ff9800; }
-    .legend { display: flex; flex-wrap: wrap; gap: 14px; padding: 8px 14px; font-size: 13px; background: #131722; border-bottom: 1px solid #1e222d; user-select: none; }
+    .legend { display: flex; flex-wrap: wrap; gap: 14px; padding: 8px 14px; font-size: 13px; background: #ffffff; border-bottom: 1px solid #e0e0e0; user-select: none; color: #222; }
     .legend span.item { cursor: pointer; font-weight: 600; }
     .legend span.item.off { opacity: 0.35; text-decoration: line-through; }
-    #chart { width: 100vw; height: calc(100vh - 96px); }
+
+    #mainArea { display: flex; width: 100vw; height: calc(100vh - 96px); }
+    #leftColumn { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    #chart { flex: 1; min-height: 0; width: 100%; }
+
+    #vnindexWrapper {
+      position: relative;
+      height: 150px;
+      flex-shrink: 0;
+      border-top: 1px solid #dddddd;
+      background: #ffffff;
+    }
+    #vnindexChart { width: 100%; height: 100%; }
+    #vnindexLabel {
+      position: absolute;
+      top: 6px;
+      left: 10px;
+      z-index: 5;
+      font-size: 12px;
+      font-weight: 700;
+      color: #222;
+      background: rgba(255,255,255,0.88);
+      padding: 2px 6px;
+      border-radius: 4px;
+      pointer-events: none;
+    }
+
+    #sidebar {
+      width: 280px;
+      background: #fafafa;
+      border-left: 1px solid #dddddd;
+      display: flex;
+      flex-direction: column;
+    }
+    .sidebar-header {
+      padding: 10px 12px;
+      font-size: 13px;
+      font-weight: 700;
+      color: #222;
+      border-bottom: 1px solid #dddddd;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #f0f0f0;
+    }
+    .sidebar-header span.count { font-size: 11px; color: #666; font-weight: 600; }
+    #symbolListContainer { flex: 1; overflow-y: auto; padding: 2px 0; }
+    .sidebar-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 6px 12px;
+      cursor: pointer;
+      font-size: 13px;
+      border-bottom: 1px solid rgba(0,0,0,0.04);
+    }
+    .sidebar-item:hover { background: #eef2ff; }
+    .sidebar-item.active { background: #2962ff; color: #fff; font-weight: 700; }
+    .sidebar-item .sym { font-weight: 700; letter-spacing: 0.5px; }
+    .sidebar-item .meta { display: flex; flex-direction: column; align-items: flex-end; font-size: 11px; line-height: 1.25; }
+    .sidebar-item .vol { color: #666; }
+    .sidebar-item .pct.up { color: #089981; font-weight: 700; }
+    .sidebar-item .pct.down { color: #ef5350; font-weight: 700; }
+    .sidebar-item .pct.flat { color: #888; }
+    .sidebar-item.active .vol { color: #e3f2fd; }
+    .sidebar-item.active .pct.up,
+    .sidebar-item.active .pct.down,
+    .sidebar-item.active .pct.flat { color: #ffffff; }
+    .sidebar-group {
+      padding: 6px 12px;
+      font-size: 11px;
+      font-weight: 700;
+      color: #555;
+      text-transform: uppercase;
+      background: #f0f0f0;
+      position: sticky;
+      top: 0;
+      border-bottom: 1px solid #e0e0e0;
+    }
   </style>
 </head>
 <body>
@@ -47,15 +125,28 @@
   </div>
 
   <div class="legend">
-    <span class="item" id="lblCandle" style="color:#f23645">■ Nến</span>
-    <span class="item" id="lblMa10" onclick="toggleSeries('ma10')" style="color:#2962ff">— MA10</span>
-    <span class="item" id="lblMa20" onclick="toggleSeries('ma20')" style="color:#ff9800">— MA20</span>
-    <span class="item" id="lblMa50" onclick="toggleSeries('ma50')" style="color:#ab47bc">— MA50</span>
-    <span class="item" id="lblVol" style="color:#26a69a">■ Volume</span>
-    <span class="item" id="lblVolMa" onclick="toggleSeries('vol_ma20')" style="color:#ffffff">— Vol MA20</span>
+    <span class="item" id="lblCandle" style="color:#e53935">■ Thanh giá (VSA)</span>
+    <span class="item" id="lblMa10" onclick="toggleSeries('ma10')" style="color:#e53935">— MA10</span>
+    <span class="item" id="lblMa50" onclick="toggleSeries('ma50')" style="color:#222222">— MA50</span>
+    <span class="item" id="lblVol" style="color:#089981">■ Khối lượng</span>
   </div>
 
-  <div id="chart"></div>
+  <div id="mainArea">
+    <div id="leftColumn">
+      <div id="chart"></div>
+      <div id="vnindexWrapper">
+        <div id="vnindexLabel">VNINDEX</div>
+        <div id="vnindexChart"></div>
+      </div>
+    </div>
+    <aside id="sidebar">
+      <div class="sidebar-header">
+        <span id="sidebarTitle">Danh sách mã</span>
+        <span id="sidebarCount" class="count"></span>
+      </div>
+      <div id="symbolListContainer"></div>
+    </aside>
+  </div>
 
   <script>
     const VN_HOLIDAYS = new Set([
@@ -72,39 +163,94 @@
 
     let currentSymbol = 'VCB';
     let currentTimeframe = '1D';
+    let currentSector = '__TOP__';
     let lastData = [];
     let hoverKey = null;
     let nextTimer = null;
-    let universe = { sectors: {}, symbol_to_sector: {} };
+    let universe = { sectors: {}, symbol_to_sector: {}, liquidity: {}, sorted_symbols: [] };
+    let liveItems = {}; // sym -> { volume, close, change, change_abs }
     let loadSeq = 0;
+    let vnIndexLoadedTf = null;
 
-    const visible = { ma10: true, ma20: true, ma50: true, vol_ma20: true };
+    const visible = { ma10: true, ma50: true };
 
+    // ---------- Biểu đồ chính: thanh OHLC kiểu VSA/Amibroker ----------
     const chartContainer = document.getElementById('chart');
     const chart = LightweightCharts.createChart(chartContainer, {
-      layout: { background: { color: '#131722' }, textColor: '#d1d4dc' },
-      grid: { vertLines: { color: '#1e222d' }, horzLines: { color: '#1e222d' } },
+      layout: { background: { color: '#ffffff' }, textColor: '#333333' },
+      grid: { vertLines: { color: '#eeeeee' }, horzLines: { color: '#eeeeee' } },
       crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
-      rightPriceScale: { borderColor: '#2a2e39', scaleMargins: { top: 0.08, bottom: 0.28 } },
-      timeScale: { borderColor: '#2a2e39', timeVisible: true, secondsVisible: false },
+      rightPriceScale: { borderColor: '#cccccc', scaleMargins: { top: 0.08, bottom: 0.28 } },
+      timeScale: { borderColor: '#cccccc', timeVisible: true, secondsVisible: false },
     });
 
-    const candleSeries = chart.addCandlestickSeries({
-      upColor: '#26a69a', downColor: '#ef5350', borderVisible: false,
-      wickUpColor: '#26a69a', wickDownColor: '#ef5350',
+    const priceSeries = chart.addBarSeries({
+      upColor: '#089981',
+      downColor: '#ef5350',
+      thinBars: false,
     });
 
     const seriesMap = {
-      ma10: chart.addLineSeries({ color: '#2962ff', lineWidth: 2, priceLineVisible: false }),
-      ma20: chart.addLineSeries({ color: '#ff9800', lineWidth: 2, priceLineVisible: false }),
-      ma50: chart.addLineSeries({ color: '#ab47bc', lineWidth: 2, priceLineVisible: false }),
-      vol_ma20: chart.addLineSeries({ color: '#ffffff', lineWidth: 1, priceScaleId: 'volume', priceLineVisible: false }),
+      ma10: chart.addLineSeries({ color: '#e53935', lineWidth: 1.5, priceLineVisible: false }),
+      ma50: chart.addLineSeries({ color: '#222222', lineWidth: 1.5, priceLineVisible: false }),
     };
 
     const volumeSeries = chart.addHistogramSeries({
-      priceFormat: { type: 'volume' }, priceScaleId: 'volume', priceLineVisible: false,
+      priceFormat: { type: 'volume' },
+      priceScaleId: 'volume',
+      priceLineVisible: false,
     });
     chart.priceScale('volume').applyOptions({ scaleMargins: { top: 0.75, bottom: 0 } });
+
+    // ---------- VNINDEX: chỉ thanh giá, không volume ----------
+    const vnContainer = document.getElementById('vnindexChart');
+    const vnChart = LightweightCharts.createChart(vnContainer, {
+      layout: { background: { color: '#ffffff' }, textColor: '#333333' },
+      grid: { vertLines: { color: '#f2f2f2' }, horzLines: { color: '#f2f2f2' } },
+      crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+      rightPriceScale: { borderColor: '#dddddd', scaleMargins: { top: 0.08, bottom: 0.08 } },
+      timeScale: { borderColor: '#dddddd', timeVisible: true, secondsVisible: false, visible: false },
+    });
+    const vnPriceSeries = vnChart.addBarSeries({
+      upColor: '#089981',
+      downColor: '#ef5350',
+      thinBars: false,
+    });
+
+    let syncingRange = false;
+
+    // Đồng bộ vùng thời gian chart chính -> VNINDEX
+    chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+      if (!range || syncingRange || vnIndexLoadedTf !== currentTimeframe) return;
+      syncingRange = true;
+      try {
+        vnChart.timeScale().setVisibleLogicalRange(range);
+      } catch (e) {}
+      syncingRange = false;
+    });
+
+    function syncVnToMain() {
+      if (vnIndexLoadedTf !== currentTimeframe) return;
+      const range = chart.timeScale().getVisibleLogicalRange();
+      if (!range) return;
+      try {
+        vnChart.timeScale().setVisibleLogicalRange(range);
+      } catch (e) {}
+    }
+
+    function resizeAllCharts() {
+      const cw = chartContainer.clientWidth;
+      const ch = chartContainer.clientHeight;
+      if (cw > 0 && ch > 0) chart.applyOptions({ width: cw, height: ch });
+      const vw = vnContainer.clientWidth;
+      const vh = vnContainer.clientHeight;
+      if (vw > 0 && vh > 0) vnChart.applyOptions({ width: vw, height: vh });
+    }
+
+    if (window.ResizeObserver) {
+      new ResizeObserver(resizeAllCharts).observe(chartContainer);
+      new ResizeObserver(resizeAllCharts).observe(vnContainer);
+    }
 
     function nowVn() { return new Date(Date.now() + 7 * 3600 * 1000); }
 
@@ -121,6 +267,16 @@
     function isHoliday(dUtcVn) {
       const key = `${dUtcVn.getUTCFullYear()}-${String(dUtcVn.getUTCMonth()+1).padStart(2,'0')}-${String(dUtcVn.getUTCDate()).padStart(2,'0')}`;
       return VN_HOLIDAYS.has(key);
+    }
+
+    function isTradingNowVn() {
+      const d = nowVn();
+      const dow = d.getUTCDay();
+      if (dow === 0 || dow === 6) return false;
+      if (isHoliday(d)) return false;
+      const mins = d.getUTCHours() * 60 + d.getUTCMinutes();
+      return (mins >= 8 * 60 + 55 && mins < 11 * 60 + 35) ||
+             (mins >= 12 * 60 + 55 && mins < 15 * 60 + 5);
     }
 
     function msUntilNextCheckpoint() {
@@ -180,6 +336,143 @@
       throw lastErr || new Error('Fetch failed');
     }
 
+    function fmtVol(v) {
+      if (v == null || v <= 0) return '—';
+      if (v >= 1e6) return (v / 1e6).toFixed(2) + 'M';
+      if (v >= 1e3) return (v / 1e3).toFixed(1) + 'K';
+      return Math.round(v).toString();
+    }
+
+    function getLiquidity(sym) {
+      const item = (universe.liquidity || {})[sym];
+      if (item == null) return 0;
+      if (typeof item === 'number') return item;
+      return Number(item.avg_vol || 0);
+    }
+
+    function getLiveVolume(sym) {
+      const it = liveItems[sym];
+      if (!it) return 0;
+      return Number(it.volume || 0);
+    }
+
+    function getLiveChangePct(sym) {
+      const it = liveItems[sym];
+      if (!it) return null;
+      if (it.change != null && !isNaN(it.change)) return Number(it.change);
+      if (it.change_abs != null && it.close && it.close - it.change_abs !== 0) {
+        const prev = it.close - it.change_abs;
+        return (it.change_abs / prev) * 100;
+      }
+      return null;
+    }
+
+    function getSortVolume(sym) {
+      const lv = getLiveVolume(sym);
+      if (lv > 0) return lv;
+      return getLiquidity(sym);
+    }
+
+    function sortByLiveVolume(syms) {
+      return [...syms].sort((a, b) => getSortVolume(b) - getSortVolume(a) || a.localeCompare(b));
+    }
+
+    function itemKeyFor(d, tf) {
+      return tf === '5m' ? d.ts : d.date;
+    }
+
+    function formatPctSpan(sym) {
+      const pct = getLiveChangePct(sym);
+      if (pct == null || isNaN(pct)) return `<span class="pct flat">—</span>`;
+      const sign = pct > 0 ? '+' : '';
+      const cls = pct > 0.0001 ? 'up' : pct < -0.0001 ? 'down' : 'flat';
+      return `<span class="pct ${cls}">${sign}${pct.toFixed(2)}%</span>`;
+    }
+
+    function makeSidebarItem(sym) {
+      const div = document.createElement('div');
+      div.className = 'sidebar-item' + (sym === currentSymbol ? ' active' : '');
+      div.dataset.symbol = sym;
+      div.onclick = () => selectFromSidebar(sym);
+      const vol = getLiveVolume(sym) || getLiquidity(sym);
+      div.innerHTML = `
+        <span class="sym">${sym}</span>
+        <span class="meta">
+          <span class="vol">KL: ${fmtVol(vol)}</span>
+          ${formatPctSpan(sym)}
+        </span>
+      `;
+      return div;
+    }
+
+    function renderSidebar(sectorValue) {
+      const container = document.getElementById('symbolListContainer');
+      const titleEl = document.getElementById('sidebarTitle');
+      const countEl = document.getElementById('sidebarCount');
+      container.innerHTML = '';
+
+      const sectors = universe.sectors || {};
+
+      if (sectorValue === '__TOP__') {
+        const syms = universe.sorted_symbols && universe.sorted_symbols.length
+          ? universe.sorted_symbols
+          : Object.values(sectors).flat();
+        const sorted = sortByLiveVolume(syms);
+        titleEl.textContent = 'KL phiên cao → thấp';
+        countEl.textContent = `${sorted.length} mã`;
+        sorted.forEach(s => container.appendChild(makeSidebarItem(s)));
+        return;
+      }
+
+      if (sectorValue === '__ALL__') {
+        const allCount = universe.total || Object.values(sectors).flat().length;
+        titleEl.textContent = 'Tất cả ngành';
+        countEl.textContent = `${allCount} mã`;
+        for (const [sec, syms] of Object.entries(sectors)) {
+          const grp = document.createElement('div');
+          grp.className = 'sidebar-group';
+          grp.textContent = `${sec} (${syms.length})`;
+          container.appendChild(grp);
+          sortByLiveVolume(syms).forEach(s => container.appendChild(makeSidebarItem(s)));
+        }
+        return;
+      }
+
+      const syms = sortByLiveVolume(sectors[sectorValue] || []);
+      titleEl.textContent = sectorValue;
+      countEl.textContent = `${syms.length} mã`;
+      syms.forEach(s => container.appendChild(makeSidebarItem(s)));
+    }
+
+    function updateSidebarActive() {
+      document.querySelectorAll('.sidebar-item').forEach(el => {
+        el.classList.toggle('active', el.dataset.symbol === currentSymbol);
+      });
+    }
+
+    function selectFromSidebar(sym) {
+      currentSymbol = sym;
+      const symSel = document.getElementById('symbolSelect');
+      if ([...symSel.options].some(o => o.value === sym)) {
+        symSel.value = sym;
+      }
+      updateSidebarActive();
+      loadData(true);
+    }
+
+    async function refreshVolumes() {
+      try {
+        const json = await fetchJsonWithRetry('/api/volumes', 2);
+        if (json && json.items) {
+          liveItems = json.items;
+          renderSidebar(currentSector);
+          updateSidebarActive();
+        }
+      } catch (e) {
+        console.warn('Không tải được KL phiên', e);
+      }
+    }
+
     async function loadUniverse() {
       try {
         const data = await fetchJsonWithRetry('/api/universe', 3);
@@ -190,45 +483,68 @@
         console.warn('Không tải được universe', e);
       }
 
+      await refreshVolumes();
+
       const sectorSel = document.getElementById('sectorSelect');
-      sectorSel.innerHTML = '<option value="__ALL__">Tất cả ngành (' + (universe.total || 0) + ' mã)</option>';
+      sectorSel.innerHTML = '';
+
+      const optTop = document.createElement('option');
+      optTop.value = '__TOP__';
+      optTop.textContent = `🏆 KL phiên cao → thấp (${universe.total || 0} mã)`;
+      sectorSel.appendChild(optTop);
+
+      const optAll = document.createElement('option');
+      optAll.value = '__ALL__';
+      optAll.textContent = `Tất cả ngành (${universe.total || 0} mã)`;
+      sectorSel.appendChild(optAll);
+
       for (const [sec, syms] of Object.entries(universe.sectors || {})) {
         const opt = document.createElement('option');
         opt.value = sec;
         opt.textContent = `${sec} (${syms.length})`;
         sectorSel.appendChild(opt);
       }
-      populateSymbolSelect('__ALL__');
+      sectorSel.value = '__TOP__';
+      currentSector = '__TOP__';
+      populateSymbolSelect('__TOP__');
     }
 
     function populateSymbolSelect(selectedSector) {
       const symSel = document.getElementById('symbolSelect');
       symSel.innerHTML = '';
       const sectors = universe.sectors || {};
-      const allSyms = Object.values(sectors).flat().sort();
+      const allSyms = universe.sorted_symbols && universe.sorted_symbols.length
+        ? universe.sorted_symbols
+        : Object.values(sectors).flat();
 
       if (!allSyms.length) {
         const opt = document.createElement('option');
         opt.value = 'VCB'; opt.textContent = 'VCB';
         symSel.appendChild(opt);
-        return;
-      }
-
-      if (selectedSector === '__ALL__') {
+      } else if (selectedSector === '__TOP__') {
+        sortByLiveVolume(allSyms).forEach(s => {
+          const opt = document.createElement('option');
+          opt.value = s;
+          opt.textContent = `${s} · KL: ${fmtVol(getLiveVolume(s) || getLiquidity(s))}`;
+          symSel.appendChild(opt);
+        });
+      } else if (selectedSector === '__ALL__') {
         for (const [sec, syms] of Object.entries(sectors)) {
           const grp = document.createElement('optgroup');
           grp.label = sec;
-          syms.forEach(s => {
+          sortByLiveVolume(syms).forEach(s => {
             const opt = document.createElement('option');
-            opt.value = s; opt.textContent = s;
+            opt.value = s;
+            opt.textContent = `${s} · KL: ${fmtVol(getLiveVolume(s) || getLiquidity(s))}`;
             grp.appendChild(opt);
           });
           symSel.appendChild(grp);
         }
       } else {
-        (sectors[selectedSector] || []).forEach(s => {
+        sortByLiveVolume(sectors[selectedSector] || []).forEach(s => {
           const opt = document.createElement('option');
-          opt.value = s; opt.textContent = s;
+          opt.value = s;
+          opt.textContent = `${s} · KL: ${fmtVol(getLiveVolume(s) || getLiquidity(s))}`;
           symSel.appendChild(opt);
         });
       }
@@ -239,16 +555,19 @@
         currentSymbol = symSel.options[0].value;
         symSel.value = currentSymbol;
       }
+      renderSidebar(selectedSector);
     }
 
     function onSectorChange() {
-      const sec = document.getElementById('sectorSelect').value;
-      populateSymbolSelect(sec);
+      currentSector = document.getElementById('sectorSelect').value;
+      populateSymbolSelect(currentSector);
       onSymbolChange();
+      refreshVolumes();
     }
 
     function onSymbolChange() {
       currentSymbol = document.getElementById('symbolSelect').value;
+      updateSidebarActive();
       loadData(true);
     }
 
@@ -259,24 +578,16 @@
       loadData(true);
     }
 
-    function manualRefresh() { loadData(true); }
+    function manualRefresh() {
+      refreshVolumes();
+      loadData(true);
+    }
 
     function toggleSeries(key) {
       visible[key] = !visible[key];
       seriesMap[key].applyOptions({ visible: visible[key] });
-      const lbl = document.getElementById('lbl' + key.replace('_', '').toUpperCase().replace('MA', 'Ma').replace('VOLMA', 'VolMa'));
+      const lbl = document.getElementById('lbl' + key.replace('_', '').toUpperCase().replace('MA', 'Ma'));
       if (lbl) lbl.classList.toggle('off', !visible[key]);
-    }
-
-    function fmtVol(v) {
-      if (v == null) return '-';
-      if (v >= 1e6) return (v / 1e6).toFixed(2) + 'M';
-      if (v >= 1e3) return (v / 1e3).toFixed(1) + 'K';
-      return Math.round(v).toString();
-    }
-
-    function itemKey(d) {
-      return currentTimeframe === '5m' ? d.ts : d.date;
     }
 
     function updateLegend(d) {
@@ -285,10 +596,8 @@
       const pct = o ? ((c - o) / o * 100).toFixed(2) : '0.00';
       document.getElementById('lblCandle').textContent = `■ O:${d.open} H:${d.high} L:${d.low} C:${d.close} (${pct}%)`;
       document.getElementById('lblMa10').textContent = `— MA10: ${d.ma10 != null ? d.ma10.toFixed(2) : '-'}`;
-      document.getElementById('lblMa20').textContent = `— MA20: ${d.ma20 != null ? d.ma20.toFixed(2) : '-'}`;
       document.getElementById('lblMa50').textContent = `— MA50: ${d.ma50 != null ? d.ma50.toFixed(2) : '-'}`;
-      document.getElementById('lblVol').textContent = `■ Vol: ${fmtVol(d.volume)}`;
-      document.getElementById('lblVolMa').textContent = `— Vol MA20: ${d.vol_ma20 != null ? fmtVol(d.vol_ma20) : '-'}`;
+      document.getElementById('lblVol').textContent = `■ KL: ${fmtVol(d.volume)}`;
     }
 
     chart.subscribeCrosshairMove((param) => {
@@ -298,33 +607,69 @@
         return;
       }
       hoverKey = param.time;
-      const d = lastData.find(x => itemKey(x) === param.time);
+      const d = lastData.find(x => itemKeyFor(x, currentTimeframe) === param.time);
       if (d) updateLegend(d);
     });
 
     function renderData(data) {
-      const candles = data
+      const tf = currentTimeframe;
+      const bars = data
         .filter(d => d.open != null && d.high != null && d.low != null && d.close != null)
-        .map(d => ({ time: itemKey(d), open: d.open, high: d.high, low: d.low, close: d.close }));
-      if (!candles.length) throw new Error('Không có nến hợp lệ');
+        .map(d => ({ time: itemKeyFor(d, tf), open: d.open, high: d.high, low: d.low, close: d.close }));
+      if (!bars.length) throw new Error('Không có dữ liệu thanh giá');
 
-      candleSeries.setData(candles);
+      priceSeries.setData(bars);
 
       const toLine = (key) =>
-        data.filter(d => d[key] != null).map(d => ({ time: itemKey(d), value: d[key] }));
+        data.filter(d => d[key] != null).map(d => ({ time: itemKeyFor(d, tf), value: d[key] }));
 
       seriesMap.ma10.setData(toLine('ma10'));
-      seriesMap.ma20.setData(toLine('ma20'));
       seriesMap.ma50.setData(toLine('ma50'));
-      seriesMap.vol_ma20.setData(toLine('vol_ma20'));
 
       volumeSeries.setData(data.map(d => ({
-        time: itemKey(d),
+        time: itemKeyFor(d, tf),
         value: d.volume || 0,
-        color: d.close >= d.open ? 'rgba(38, 166, 154, 0.5)' : 'rgba(239, 83, 80, 0.5)',
+        color: d.close >= d.open ? 'rgba(8, 153, 129, 0.55)' : 'rgba(239, 83, 80, 0.55)',
       })));
 
       chart.timeScale().fitContent();
+    }
+
+    async function loadVnIndex() {
+      const tfWanted = currentTimeframe;
+      let tfUsed = tfWanted;
+      let json = null;
+      try {
+        json = await fetchJsonWithRetry(`/api/ohlcv/VNINDEX?timeframe=${tfWanted}&limit=200`, 3);
+      } catch (e) {
+        if (tfWanted !== '1D') {
+          try {
+            tfUsed = '1D';
+            json = await fetchJsonWithRetry(`/api/ohlcv/VNINDEX?timeframe=1D&limit=200`, 3);
+          } catch (e2) {
+            console.warn('VNINDEX load failed', e2);
+            return;
+          }
+        } else {
+          console.warn('VNINDEX load failed', e);
+          return;
+        }
+      }
+
+      const data = json.data || [];
+      if (!data.length) return;
+
+      const bars = data
+        .filter(d => d.open != null && d.high != null && d.low != null && d.close != null)
+        .map(d => ({ time: itemKeyFor(d, tfUsed), open: d.open, high: d.high, low: d.low, close: d.close }));
+
+      vnPriceSeries.setData(bars);
+      vnChart.timeScale().fitContent();
+      vnIndexLoadedTf = tfUsed;
+
+      if (tfUsed === currentTimeframe) {
+        requestAnimationFrame(() => syncVnToMain());
+      }
     }
 
     async function loadData(resetZoom = false) {
@@ -345,8 +690,18 @@
         renderData(lastData);
         updateLegend(lastData[lastData.length - 1]);
 
+        if (json.avg_vol && json.avg_vol > 0) {
+          if (!universe.liquidity) universe.liquidity = {};
+          universe.liquidity[sym] = { avg_vol: json.avg_vol };
+        }
+
         const tfLabel = tf === '1D' ? 'Ngày' : tf === '1W' ? 'Tuần' : '5 phút';
-        setStatus(`Cập nhật ${vnDateTimeString()} · ${sym} (${json.sector || '—'}) · ${tfLabel}`, 'ok');
+        const liveVol = getLiveVolume(sym);
+        const pct = getLiveChangePct(sym);
+        const pctText = pct != null ? `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%` : '—';
+        setStatus(`Cập nhật ${vnDateTimeString()} · ${sym} (${json.sector || '—'}) · KL ${fmtVol(liveVol)} (${pctText}) · ${tfLabel}`, 'ok');
+
+        loadVnIndex();
         scheduleNextCheckpoint();
       } catch (e) {
         if (seq !== loadSeq) return;
@@ -355,13 +710,18 @@
       }
     }
 
-    window.addEventListener('resize', () => {
-      chart.applyOptions({ width: window.innerWidth, height: window.innerHeight - 96 });
-    });
+    // Cập nhật KL phiên trong giờ (15s) và ngoài giờ (5 phút)
+    setInterval(() => {
+      if (isTradingNowVn()) refreshVolumes();
+    }, 15000);
+    setInterval(() => {
+      if (!isTradingNowVn()) refreshVolumes();
+    }, 300000);
 
     (async () => {
       setStatus('Đang khởi động, chờ server phản hồi...', 'warn');
       await loadUniverse();
+      resizeAllCharts();
       const symSel = document.getElementById('symbolSelect');
       if ([...symSel.options].some(o => o.value === currentSymbol)) {
         symSel.value = currentSymbol;
@@ -369,7 +729,11 @@
         currentSymbol = symSel.options[0].value;
         symSel.value = currentSymbol;
       }
-      loadData(true);
+      updateSidebarActive();
+      requestAnimationFrame(() => {
+        resizeAllCharts();
+        loadData(true);
+      });
     })();
   </script>
 </body>

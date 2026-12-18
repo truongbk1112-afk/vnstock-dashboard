@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
-app = FastAPI(title="VN Stock MA & Volume Dashboard")
+app = FastAPI(title="VN Stock VSA Dashboard")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -22,6 +22,7 @@ UNIVERSE_FILE = Path("universe.json")
 
 ENTRADE_CHART_URL = "https://services.entrade.com.vn/chart-api/v2/ohlcs/stock"
 VNDIRECT_CHART_URL = "https://dchart-api.vndirect.com.vn/dchart/history"
+TRADINGVIEW_SCAN_URL = "https://scanner.tradingview.com/vietnam/scan"
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -31,6 +32,14 @@ HEADERS = {
 }
 
 _cache = {}
+_vol_cache = {"ts": 0.0, "items": {}}
+
+def is_trading_time_vn() -> bool:
+    now = datetime.now(VN_TZ)
+    if now.weekday() >= 5:
+        return False
+    t = now.time()
+    return (dtime(8, 55) <= t < dtime(11, 35)) or (dtime(12, 55) <= t < dtime(15, 5))
 
 def current_checkpoint_bucket(now: datetime) -> str:
     if now.weekday() >= 5:
@@ -108,11 +117,65 @@ def fetch_chart(symbol: str, resolution: str, days_back: int) -> list:
                 time.sleep(0.3)
     raise RuntimeError("; ".join(errors) if errors else "Không có dữ liệu từ các nguồn")
 
+def fetch_vnindex(resolution: str, days_back: int) -> list:
+    errors = []
+    for sym in ("VNINDEX", "VN-INDEX"):
+        try:
+            rows = fetch_vndirect(sym, resolution, days_back)
+            if rows:
+                return rows
+        except Exception as e:
+            errors.append(f"VNDirect {sym}: {e}")
+    for sym in ("VNINDEX", "VN-INDEX", "VN_INDEX"):
+        try:
+            rows = fetch_entrade(sym, resolution, days_back)
+            if rows:
+                return rows
+        except Exception as e:
+            errors.append(f"Entrade {sym}: {e}")
+    raise RuntimeError("; ".join(errors) if errors else "Không có dữ liệu VNINDEX")
+
+def fetch_tv_volumes() -> dict:
+    payload = {
+        "options": {"lang": "en"},
+        "markets": ["vietnam"],
+        "symbols": {"query": {"types": []}, "tickers": []},
+        "columns": ["name", "volume", "close", "change", "change_abs"],
+    }
+    with httpx.Client(timeout=15, headers=HEADERS) as client:
+        r = client.post(TRADINGVIEW_SCAN_URL, json=payload)
+        r.raise_for_status()
+        data = r.json().get("data") or []
+
+    items = {}
+    for row in data:
+        d = row.get("d") or []
+        if len(d) < 3:
+            continue
+        sym = str(d[0] or "").strip().upper()
+        if not (len(sym) == 3 and sym.isalpha()):
+            continue
+        def sf(x):
+            try:
+                return float(x) if x is not None else 0.0
+            except Exception:
+                return 0.0
+        vol = sf(d[1])
+        close = sf(d[2])
+        change = sf(d[3]) if len(d) >= 4 else None
+        change_abs = sf(d[4]) if len(d) >= 5 else None
+        # TradingView trả change theo %, nếu là tỷ lệ nhỏ có thể tự nhân nhưng thường đã là %
+        items[sym] = {
+            "volume": vol,
+            "close": close,
+            "change": change,
+            "change_abs": change_abs,
+        }
+    return items
+
 def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
     df["ma10"] = df["close"].rolling(10).mean()
-    df["ma20"] = df["close"].rolling(20).mean()
     df["ma50"] = df["close"].rolling(50).mean()
-    df["vol_ma20"] = df["volume"].rolling(20).mean()
     return df
 
 def aggregate_weekly(daily_rows: list) -> pd.DataFrame:
@@ -146,6 +209,22 @@ def get_universe():
         "updated_at": None,
     }
 
+@app.get("/api/volumes")
+def get_volumes(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    now = time.time()
+    ttl = 15 if is_trading_time_vn() else 300
+    if _vol_cache["items"] and now - _vol_cache["ts"] < ttl:
+        return {"updated_at": int(now * 1000), "items": _vol_cache["items"]}
+    try:
+        items = fetch_tv_volumes()
+        if items:
+            _vol_cache["ts"] = now
+            _vol_cache["items"] = items
+    except Exception:
+        pass
+    return {"updated_at": int(time.time() * 1000), "items": _vol_cache["items"]}
+
 @app.get("/api/ohlcv/{symbol}")
 def get_ohlcv(symbol: str, timeframe: str = "1D", limit: int = 200, response: Response = None):
     if response:
@@ -161,9 +240,11 @@ def get_ohlcv(symbol: str, timeframe: str = "1D", limit: int = 200, response: Re
     if cache_key in _cache:
         return _cache[cache_key]
 
+    is_index = sym in ("VNINDEX", "VN-INDEX", "VN_INDEX")
+
     try:
         if tf == "1d":
-            raw = fetch_chart(sym, "1D", days_back=int(limit * 2.2) + 40)
+            raw = fetch_vnindex("1D", days_back=int(limit * 2.2) + 40) if is_index else fetch_chart(sym, "1D", days_back=int(limit * 2.2) + 40)
             df = pd.DataFrame(raw)
             if df.empty:
                 raise HTTPException(status_code=404, detail="Không có dữ liệu ngày")
@@ -176,15 +257,15 @@ def get_ohlcv(symbol: str, timeframe: str = "1D", limit: int = 200, response: Re
             df = add_indicators(df)
 
         elif tf == "1w":
-            raw = fetch_chart(sym, "1D", days_back=max(2000, limit * 7 + 500))
+            raw = fetch_vnindex("1D", days_back=max(2000, limit * 7 + 500)) if is_index else fetch_chart(sym, "1D", days_back=max(2000, limit * 7 + 500))
             df = aggregate_weekly(raw)
             if df.empty:
                 raise HTTPException(status_code=404, detail="Không có dữ liệu tuần")
             df = df.tail(limit).reset_index(drop=True)
             df = add_indicators(df)
 
-        else:  # 5m
-            raw = fetch_chart(sym, "5", days_back=15)
+        else:
+            raw = fetch_vnindex("5", days_back=15) if is_index else fetch_chart(sym, "5", days_back=15)
             df = pd.DataFrame(raw)
             if df.empty:
                 raise HTTPException(status_code=404, detail="Không có dữ liệu 5 phút")
@@ -198,13 +279,18 @@ def get_ohlcv(symbol: str, timeframe: str = "1D", limit: int = 200, response: Re
         raise HTTPException(status_code=500, detail=str(e))
 
     records = json.loads(df.where(pd.notnull(df), None).to_json(orient="records"))
-    universe = json.loads(UNIVERSE_FILE.read_text()) if UNIVERSE_FILE.exists() else {}
-    sector = universe.get("symbol_to_sector", {}).get(sym, "")
+    if is_index:
+        sector = "Chỉ số"
+    else:
+        universe = json.loads(UNIVERSE_FILE.read_text()) if UNIVERSE_FILE.exists() else {}
+        sector = universe.get("symbol_to_sector", {}).get(sym, "")
 
+    avg_vol = float(df["volume"].tail(5).mean()) if "volume" in df.columns and len(df) else 0.0
     result = {
         "symbol": sym,
         "sector": sector,
         "timeframe": timeframe,
+        "avg_vol": round(avg_vol, 1),
         "updated_at": int(time.time() * 1000),
         "data": records,
     }
