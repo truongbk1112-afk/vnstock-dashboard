@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
-app = FastAPI(title="VN Stock VSA Dashboard")
+app = FastAPI(title="vsawatchlist")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
