@@ -1,740 +1,794 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VN Stock VSA Dashboard</title>
-  <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
-  <style>
-    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #ffffff; color: #222; overflow: hidden; }
-    .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; background: #f7f7f7; border-bottom: 1px solid #dddddd; }
-    select, button {
-      background: #ffffff; border: 1px solid #cccccc; color: #222;
-      padding: 6px 10px; border-radius: 6px; font-size: 13px; font-weight: 600;
-    }
-    button { cursor: pointer; }
-    button.tf-btn.active { background: #2962ff; border-color: #2962ff; color: #fff; }
-    button.refresh-btn { background: #2962ff; border-color: #2962ff; color: #fff; }
-    #sectorSelect { max-width: 220px; }
-    #symbolSelect { max-width: 190px; text-transform: uppercase; }
-    .spacer { flex: 1; }
-    .status { font-size: 12px; color: #666; display: flex; align-items: center; gap: 6px; }
-    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #26a69a; }
-    .dot.off { background: #999; }
-    .dot.warn { background: #ff9800; }
-    .legend { display: flex; flex-wrap: wrap; gap: 14px; padding: 8px 14px; font-size: 13px; background: #ffffff; border-bottom: 1px solid #e0e0e0; user-select: none; color: #222; }
-    .legend span.item { cursor: pointer; font-weight: 600; }
-    .legend span.item.off { opacity: 0.35; text-decoration: line-through; }
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>VN Stock VSA Dashboard</title>
+<script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#222;overflow:hidden;}
+.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 12px;background:#f7f7f7;border-bottom:1px solid #ddd;}
+select,button{background:#fff;border:1px solid #ccc;color:#222;padding:5px 8px;border-radius:6px;font-size:12px;font-weight:600;}
+button{cursor:pointer;}
+button.tf-btn.active,button.refresh-btn,button.measure-btn.active{background:#2962ff;border-color:#2962ff;color:#fff;}
+#sectorSelect{max-width:220px;}
+#symbolSelect{max-width:150px;text-transform:uppercase;}
+.spacer{flex:1;}
+.status{font-size:11px;color:#666;display:flex;align-items:center;gap:5px;}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#1c9e6c;}
+.dot.off{background:#999;}
+.dot.warn{background:#ff9800;}
+.legend{display:flex;flex-wrap:wrap;gap:12px;padding:6px 12px;font-size:12px;background:#fff;border-bottom:1px solid #e0e0e0;user-select:none;}
+.legend span.item{cursor:pointer;font-weight:600;}
+.legend span.item.off{opacity:.35;text-decoration:line-through;}
 
-    #mainArea { display: flex; width: 100vw; height: calc(100vh - 96px); }
-    #leftColumn { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-    #chart { flex: 1; min-height: 0; width: 100%; }
+#mainArea{display:flex;width:100vw;height:calc(100vh - 88px);}
+#leftColumn{flex:1;min-width:0;display:flex;flex-direction:column;}
+#chartWrap{position:relative;flex:1;min-height:0;width:100%;}
+#chart{width:100%;height:100%;position:relative;z-index:1;}
 
-    #vnindexWrapper {
-      position: relative;
-      height: 150px;
-      flex-shrink: 0;
-      border-top: 1px solid #dddddd;
-      background: #ffffff;
-    }
-    #vnindexChart { width: 100%; height: 100%; }
-    #vnindexLabel {
-      position: absolute;
-      top: 6px;
-      left: 10px;
-      z-index: 5;
-      font-size: 12px;
-      font-weight: 700;
-      color: #222;
-      background: rgba(255,255,255,0.88);
-      padding: 2px 6px;
-      border-radius: 4px;
-      pointer-events: none;
-    }
+#volumeWrap{position:relative;height:150px;flex-shrink:0;border-top:1px solid #e5e5e5;background:#fff;}
+#volumeCanvas{width:100%;height:100%;display:block;}
+#volumeLabel{position:absolute;top:4px;left:10px;z-index:5;font-size:11px;font-weight:700;color:#555;background:rgba(255,255,255,.88);padding:1px 5px;border-radius:3px;pointer-events:none;}
 
-    #sidebar {
-      width: 280px;
-      background: #fafafa;
-      border-left: 1px solid #dddddd;
-      display: flex;
-      flex-direction: column;
-    }
-    .sidebar-header {
-      padding: 10px 12px;
-      font-size: 13px;
-      font-weight: 700;
-      color: #222;
-      border-bottom: 1px solid #dddddd;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      background: #f0f0f0;
-    }
-    .sidebar-header span.count { font-size: 11px; color: #666; font-weight: 600; }
-    #symbolListContainer { flex: 1; overflow-y: auto; padding: 2px 0; }
-    .sidebar-item {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 6px 12px;
-      cursor: pointer;
-      font-size: 13px;
-      border-bottom: 1px solid rgba(0,0,0,0.04);
-    }
-    .sidebar-item:hover { background: #eef2ff; }
-    .sidebar-item.active { background: #2962ff; color: #fff; font-weight: 700; }
-    .sidebar-item .sym { font-weight: 700; letter-spacing: 0.5px; }
-    .sidebar-item .meta { display: flex; flex-direction: column; align-items: flex-end; font-size: 11px; line-height: 1.25; }
-    .sidebar-item .vol { color: #666; }
-    .sidebar-item .pct.up { color: #089981; font-weight: 700; }
-    .sidebar-item .pct.down { color: #ef5350; font-weight: 700; }
-    .sidebar-item .pct.flat { color: #888; }
-    .sidebar-item.active .vol { color: #e3f2fd; }
-    .sidebar-item.active .pct.up,
-    .sidebar-item.active .pct.down,
-    .sidebar-item.active .pct.flat { color: #ffffff; }
-    .sidebar-group {
-      padding: 6px 12px;
-      font-size: 11px;
-      font-weight: 700;
-      color: #555;
-      text-transform: uppercase;
-      background: #f0f0f0;
-      position: sticky;
-      top: 0;
-      border-bottom: 1px solid #e0e0e0;
-    }
-  </style>
+#vnindexWrapper{position:relative;height:145px;flex-shrink:0;border-top:1px solid #e5e5e5;background:#fff;}
+#vnindexChart{width:100%;height:100%;}
+#vnindexLabel{position:absolute;top:6px;left:10px;z-index:5;font-size:12px;font-weight:700;color:#222;background:rgba(255,255,255,.88);padding:2px 6px;border-radius:4px;pointer-events:none;}
+
+#measureLayer{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:100;display:none;}
+.m-line{position:absolute;top:0;bottom:0;width:18px;margin-left:-9px;pointer-events:auto;cursor:ew-resize;touch-action:none;display:none;}
+.m-line::after{content:'';position:absolute;top:0;bottom:0;left:8px;width:2px;background:#111;}
+#mLineB::after{background:#ff8c00;}
+.m-line.dragging::after{width:3px;left:7.5px;}
+.m-grip{position:absolute;top:5px;left:50%;transform:translateX(-50%);width:16px;height:16px;line-height:16px;text-align:center;font-size:10px;font-weight:700;color:#fff;background:#111;border-radius:50%;box-shadow:0 1px 2px rgba(0,0,0,.25);}
+#mLineB .m-grip{background:#ff8c00;}
+#mInfo{position:absolute;top:6px;left:8px;max-width:calc(100% - 16px);background:rgba(255,255,255,.95);border:1px solid #d5d5d5;border-radius:6px;padding:4px 8px;font-size:11px;font-weight:600;color:#222;pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 1px 3px rgba(0,0,0,.08);display:none;}
+
+#sidebar{width:150px;background:#fafafa;border-left:1px solid #ddd;display:flex;flex-direction:column;}
+.sidebar-header{padding:6px 6px;font-size:11px;font-weight:700;color:#222;border-bottom:1px solid #ddd;display:flex;justify-content:space-between;align-items:center;background:#f0f0f0;gap:3px;}
+#sidebarTitle{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.sidebar-header span.count{font-size:9px;color:#666;font-weight:600;white-space:nowrap;}
+#wlBar{display:none;gap:3px;padding:3px 4px;border-bottom:1px solid #e0e0e0;background:#f4f6ff;}
+#wlBar button{flex:1;padding:2px 3px;font-size:9px;border-radius:3px;white-space:nowrap;}
+#symbolListContainer{flex:1;overflow-y:auto;padding:1px 0;}
+.sidebar-item{display:flex;justify-content:space-between;align-items:center;padding:4px 6px;cursor:pointer;font-size:11px;border-bottom:1px solid rgba(0,0,0,.04);}
+.sidebar-item:hover{background:#eef2ff;}
+.sidebar-item.active{background:#2962ff;color:#fff;font-weight:700;}
+.sidebar-item .sym{font-weight:700;letter-spacing:.3px;}
+.sidebar-item .meta{display:flex;flex-direction:column;align-items:flex-end;font-size:9px;line-height:1.2;}
+.sidebar-item .vol{color:#666;}
+.sidebar-item .pct.up{color:#1c9e6c;font-weight:700;}
+.sidebar-item .pct.down{color:#e6293b;font-weight:700;}
+.sidebar-item .pct.flat{color:#888;}
+.sidebar-item.active .vol,.sidebar-item.active .pct.up,.sidebar-item.active .pct.down,.sidebar-item.active .pct.flat{color:#fff;}
+.sidebar-item .wl-del{color:#e6293b;font-weight:700;font-size:12px;margin-left:2px;padding:0 1px;line-height:1;}
+.sidebar-item.active .wl-del{color:#fff;}
+.sidebar-group{padding:4px 6px;font-size:9px;font-weight:700;color:#555;text-transform:uppercase;background:#f0f0f0;position:sticky;top:0;border-bottom:1px solid #e0e0e0;}
+.wl-empty{padding:8px 6px;font-size:9.5px;color:#888;line-height:1.35;}
+</style>
 </head>
 <body>
-  <div class="toolbar">
-    <select id="sectorSelect" onchange="onSectorChange()"></select>
-    <select id="symbolSelect" onchange="onSymbolChange()"></select>
+<div class="toolbar">
+  <select id="sectorSelect" onchange="onSectorChange()"></select>
+  <button onclick="createWatchlist()" title="Tạo watchlist mới">＋ WL</button>
+  <select id="symbolSelect" onchange="onSymbolChange()"></select>
+  <button class="tf-btn active" id="tf1D" onclick="setTimeframe('1D')">Ngày</button>
+  <button class="tf-btn" id="tf1W" onclick="setTimeframe('1W')">Tuần</button>
+  <button class="tf-btn" id="tf5m" onclick="setTimeframe('5m')">5 Phút</button>
+  <button id="btnMeasure" class="measure-btn" onclick="toggleMeasure()">📏 Đo khoảng</button>
+  <button class="refresh-btn" onclick="manualRefresh()">↻ Cập nhật</button>
+  <div class="spacer"></div>
+  <div class="status"><span id="statusDot" class="dot off"></span><span id="statusText">Đang tải...</span></div>
+</div>
 
-    <button class="tf-btn active" id="tf1D" onclick="setTimeframe('1D')">Ngày</button>
-    <button class="tf-btn" id="tf1W" onclick="setTimeframe('1W')">Tuần</button>
-    <button class="tf-btn" id="tf5m" onclick="setTimeframe('5m')">5 Phút</button>
+<div class="legend">
+  <span class="item" id="lblCandle" style="color:#e6293b">■ Thanh giá (close)</span>
+  <span class="item" id="lblMa10" onclick="toggleSeries('ma10')" style="color:#e53935">— MA10</span>
+  <span class="item" id="lblMa50" onclick="toggleSeries('ma50')" style="color:#222222">— MA50</span>
+  <span class="item" id="lblVol" style="color:#1c9e6c">■ Khối lượng</span>
+</div>
 
-    <button class="refresh-btn" onclick="manualRefresh()">↻ Cập nhật</button>
-
-    <div class="spacer"></div>
-    <div class="status">
-      <span id="statusDot" class="dot off"></span>
-      <span id="statusText">Đang tải...</span>
-    </div>
-  </div>
-
-  <div class="legend">
-    <span class="item" id="lblCandle" style="color:#e53935">■ Thanh giá (VSA)</span>
-    <span class="item" id="lblMa10" onclick="toggleSeries('ma10')" style="color:#e53935">— MA10</span>
-    <span class="item" id="lblMa50" onclick="toggleSeries('ma50')" style="color:#222222">— MA50</span>
-    <span class="item" id="lblVol" style="color:#089981">■ Khối lượng</span>
-  </div>
-
-  <div id="mainArea">
-    <div id="leftColumn">
+<div id="mainArea">
+  <div id="leftColumn">
+    <div id="chartWrap">
       <div id="chart"></div>
-      <div id="vnindexWrapper">
-        <div id="vnindexLabel">VNINDEX</div>
-        <div id="vnindexChart"></div>
+      <div id="measureLayer">
+        <div id="mLineA" class="m-line"><div class="m-grip">A</div></div>
+        <div id="mLineB" class="m-line"><div class="m-grip">B</div></div>
+        <div id="mInfo"></div>
       </div>
     </div>
-    <aside id="sidebar">
-      <div class="sidebar-header">
-        <span id="sidebarTitle">Danh sách mã</span>
-        <span id="sidebarCount" class="count"></span>
-      </div>
-      <div id="symbolListContainer"></div>
-    </aside>
+    <div id="volumeWrap">
+      <div id="volumeLabel">KL</div>
+      <canvas id="volumeCanvas"></canvas>
+    </div>
+    <div id="vnindexWrapper">
+      <div id="vnindexLabel">VNINDEX</div>
+      <div id="vnindexChart"></div>
+    </div>
   </div>
+  <aside id="sidebar">
+    <div class="sidebar-header"><span id="sidebarTitle">Danh sách mã</span><span id="sidebarCount" class="count"></span></div>
+    <div id="wlBar">
+      <button onclick="wlAddCurrent()" title="Thêm mã đang xem vào watchlist">＋ Mã</button>
+      <button onclick="wlDeleteCurrent()" title="Xóa watchlist này">🗑 Xóa</button>
+    </div>
+    <div id="symbolListContainer"></div>
+  </aside>
+</div>
 
-  <script>
-    const VN_HOLIDAYS = new Set([
-      '2026-01-01',
-      '2026-02-16','2026-02-17','2026-02-18','2026-02-19','2026-02-20',
-      '2026-04-27','2026-04-30','2026-05-01','2026-09-02',
-      '2027-01-01',
-      '2027-02-05','2027-02-08','2027-02-09','2027-02-10','2027-02-11','2027-02-12',
-      '2027-04-16','2027-04-30','2027-05-03','2027-09-02','2027-09-03',
-      '2028-01-01',
-      '2028-01-24','2028-01-25','2028-01-26','2028-01-27','2028-01-28',
-      '2028-04-04','2028-05-01','2028-05-02','2028-09-02'
-    ]);
+<script>
+const VN_HOLIDAYS=new Set(['2026-01-01','2026-02-16','2026-02-17','2026-02-18','2026-02-19','2026-02-20','2026-04-27','2026-04-30','2026-05-01','2026-09-02','2027-01-01','2027-02-05','2027-02-08','2027-02-09','2027-02-10','2027-02-11','2027-02-12','2027-04-16','2027-04-30','2027-05-03','2027-09-02','2027-09-03','2028-01-01','2028-01-24','2028-01-25','2028-01-26','2028-01-27','2028-01-28','2028-04-04','2028-05-01','2028-05-02','2028-09-02']);
+const UP_COLOR='#1c9e6c',DOWN_COLOR='#e6293b';
+const RIGHT_PAD=12;
+const MAX_BAR_SPACING=11;
+const WL_KEY='vn_watchlists_v1';
 
-    let currentSymbol = 'VCB';
-    let currentTimeframe = '1D';
-    let currentSector = '__TOP__';
-    let lastData = [];
-    let hoverKey = null;
-    let nextTimer = null;
-    let universe = { sectors: {}, symbol_to_sector: {}, liquidity: {}, sorted_symbols: [] };
-    let liveItems = {}; // sym -> { volume, close, change, change_abs }
-    let loadSeq = 0;
-    let vnIndexLoadedTf = null;
+let currentSymbol='VCB',currentTimeframe='1D',currentSector='__TOP__';
+let universe={sectors:{},symbol_to_sector:{},liquidity:{},sorted_symbols:[]};
+let liveItems={},renderedBars=[];
+let loadSeq=0,nextTimer=null;
+let savedRange=null,savedTf=null,suppressSaveRange=false;
+let vnBars=[],vnLoadedTf=null,vnRequestTf=null,vnLoadSeq=0,syncingVn=false;
+let measureOn=false,mTimeA=null,mTimeB=null;
+let watchlists=[];
+let clampTimer=null;
+const visible={ma10:true,ma50:true};
 
-    const visible = { ma10: true, ma50: true };
+// ---------- Chart giá chính ----------
+const chartWrap=document.getElementById('chartWrap');
+const chart=LightweightCharts.createChart(document.getElementById('chart'),{
+  autoSize:true,
+  layout:{background:{color:'#ffffff'},textColor:'#333333',fontSize:10},
+  grid:{vertLines:{visible:false},horzLines:{visible:false}},
+  crosshair:{mode:LightweightCharts.CrosshairMode.Normal},
+  rightPriceScale:{borderColor:'#dddddd',minimumWidth:70,scaleMargins:{top:0.06,bottom:0.06}},
+  timeScale:{borderColor:'#dddddd',timeVisible:true,secondsVisible:false,visible:false,rightOffset:RIGHT_PAD,minBarSpacing:4},
+});
+const priceUp=chart.addBarSeries({upColor:UP_COLOR,downColor:UP_COLOR,openVisible:true,thinBars:false,priceLineVisible:false,lastValueVisible:false});
+const priceDown=chart.addBarSeries({upColor:DOWN_COLOR,downColor:DOWN_COLOR,openVisible:true,thinBars:false,priceLineVisible:false,lastValueVisible:false});
+const seriesMap={
+  ma10:chart.addLineSeries({color:'#e53935',lineWidth:1,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false}),
+  ma50:chart.addLineSeries({color:'#222222',lineWidth:1.5,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false}),
+};
 
-    // ---------- Biểu đồ chính: thanh OHLC kiểu VSA/Amibroker ----------
-    const chartContainer = document.getElementById('chart');
-    const chart = LightweightCharts.createChart(chartContainer, {
-      layout: { background: { color: '#ffffff' }, textColor: '#333333' },
-      grid: { vertLines: { color: '#eeeeee' }, horzLines: { color: '#eeeeee' } },
-      crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
-      rightPriceScale: { borderColor: '#cccccc', scaleMargins: { top: 0.08, bottom: 0.28 } },
-      timeScale: { borderColor: '#cccccc', timeVisible: true, secondsVisible: false },
-    });
+// ---------- VNINDEX: nến Nhật đặc ----------
+const vnChart=LightweightCharts.createChart(document.getElementById('vnindexChart'),{
+  autoSize:true,
+  layout:{background:{color:'#ffffff'},textColor:'#333333',fontSize:10},
+  grid:{vertLines:{visible:false},horzLines:{visible:false}},
+  crosshair:{mode:LightweightCharts.CrosshairMode.Normal},
+  rightPriceScale:{borderColor:'#dddddd',minimumWidth:70,scaleMargins:{top:0.08,bottom:0.08}},
+  timeScale:{borderColor:'#dddddd',timeVisible:true,secondsVisible:false,visible:true,rightOffset:RIGHT_PAD},
+  handleScroll:false,handleScale:false,
+});
+const vnPriceSeries=vnChart.addCandlestickSeries({
+  upColor:UP_COLOR,downColor:DOWN_COLOR,
+  borderUpColor:UP_COLOR,borderDownColor:DOWN_COLOR,
+  wickUpColor:UP_COLOR,wickDownColor:DOWN_COLOR,
+  borderVisible:true,priceLineVisible:false,lastValueVisible:false
+});
 
-    const priceSeries = chart.addBarSeries({
-      upColor: '#089981',
-      downColor: '#ef5350',
-      thinBars: false,
-    });
+function nowVn(){return new Date(Date.now()+7*3600*1000);}
+function vnDateTimeString(){const d=nowVn(),p=n=>String(n).padStart(2,'0');return `${p(d.getUTCDate())}/${p(d.getUTCMonth()+1)} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`;}
+function isHoliday(d){const key=`${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,'0')}-${String(d.getUTCDate()).padStart(2,'0')}`;return VN_HOLIDAYS.has(key);}
+function isTradingNowVn(){const d=nowVn(),dow=d.getUTCDay();if(dow===0||dow===6||isHoliday(d))return false;const m=d.getUTCHours()*60+d.getUTCMinutes();return (m>=535&&m<695)||(m>=775&&m<905);}
+function msUntilNextCheckpoint(){const d=nowVn();const curMs=(d.getUTCHours()*3600+d.getUTCMinutes()*60+d.getUTCSeconds())*1000+d.getUTCMilliseconds();const td=d.getUTCDay()>=1&&d.getUTCDay()<=5&&!isHoliday(d);if(td){const t1135=(11*60+35)*60*1000,t1505=(15*60+5)*60*1000;if(curMs<t1135)return t1135-curMs;if(curMs<t1505)return t1505-curMs;}for(let i=1;i<=60;i++){const nx=new Date(d.getTime()+i*86400000);if(nx.getUTCDay()>=1&&nx.getUTCDay()<=5&&!isHoliday(nx))return i*86400000-curMs+(11*60+35)*60*1000;}return 86400000;}
+function scheduleNextCheckpoint(){clearTimeout(nextTimer);nextTimer=setTimeout(()=>loadData(),msUntilNextCheckpoint());}
+function setStatus(text,mode='ok'){document.getElementById('statusDot').className='dot'+(mode==='ok'?'':mode==='warn'?' warn':' off');document.getElementById('statusText').textContent=text;}
+async function fetchJsonWithRetry(url,maxAttempts=5){let lastErr=null;for(let attempt=1;attempt<=maxAttempts;attempt++){try{const res=await fetch(url,{cache:'no-store'});if(res.ok)return await res.json();lastErr=new Error('HTTP '+res.status);if(res.status>=400&&res.status<500&&res.status!==408&&res.status!==429)break;}catch(e){lastErr=e;}if(attempt<maxAttempts){setStatus(`Thử lại (${attempt}/${maxAttempts})...`,'warn');await new Promise(r=>setTimeout(r,3000));}}throw lastErr||new Error('Fetch failed');}
+function fmtVol(v){if(v==null||v<=0)return '—';if(v>=1e6)return (v/1e6).toFixed(2)+'M';if(v>=1e3)return (v/1e3).toFixed(1)+'K';return Math.round(v).toString();}
+function fmtPct(p){if(p==null||isNaN(p))return '—';return `${p>0?'+':''}${p.toFixed(2)}%`;}
+function pctClass(p){if(p==null||isNaN(p))return 'flat';return p>0.005?'up':p<-0.005?'down':'flat';}
+function itemKeyFor(d,tf){return tf==='5m'?d.ts:d.date;}
+function toMs(x){if(typeof x==='number')return x*1000;const ms=Date.parse(x);return isNaN(ms)?null:ms;}
+function timeAt(bars,idx){if(!bars.length)return null;const i=Math.max(0,Math.min(bars.length-1,Math.round(idx)));return bars[i].time;}
+function findIndexIn(bars,time){if(time==null||!bars.length)return -1;const tMs=toMs(time);let best=-1,bestDiff=Infinity;for(let i=0;i<bars.length;i++){const bMs=toMs(bars[i].time);if(bMs===tMs)return i;if(bMs!=null&&tMs!=null){const d=Math.abs(bMs-tMs);if(d<bestDiff){bestDiff=d;best=i;}}}return best;}
+function findIndexByTime(t){return findIndexIn(renderedBars,t);}
+function getPaneWidth(){try{const ts=chart.timeScale();if(typeof ts.width==='function'){const w=ts.width();if(w>0)return w;}}catch(e){}return Math.max(0,chartWrap.clientWidth-70);}
 
-    const seriesMap = {
-      ma10: chart.addLineSeries({ color: '#e53935', lineWidth: 1.5, priceLineVisible: false }),
-      ma50: chart.addLineSeries({ color: '#222222', lineWidth: 1.5, priceLineVisible: false }),
+// ---------- Volume canvas ----------
+const volumeCanvas=document.getElementById('volumeCanvas');
+const volumeCtx=volumeCanvas.getContext('2d');
+function drawVolumeCanvas(){
+  const wrap=document.getElementById('volumeWrap');
+  const w=wrap.clientWidth,h=wrap.clientHeight;
+  if(w<=0||h<=0)return;
+  const dpr=window.devicePixelRatio||1;
+  const bw=Math.round(w*dpr),bh=Math.round(h*dpr);
+  if(volumeCanvas.width!==bw||volumeCanvas.height!==bh){volumeCanvas.width=bw;volumeCanvas.height=bh;}
+  const ctx=volumeCtx;
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,w,h);
+  ctx.fillStyle='#ffffff';
+  ctx.fillRect(0,0,w,h);
+  if(!renderedBars.length)return;
+  const paneW=getPaneWidth();
+  const topPad=8,bottomPad=6;
+  const baseY=h-bottomPad;
+  let maxVol=0;
+  const barsToDraw=[];
+  for(const b of renderedBars){
+    let x=null;
+    try{x=chart.timeScale().timeToCoordinate(b.time);}catch(e){}
+    if(x==null)continue;
+    if(x<-4||x>paneW+4)continue;
+    if(b.volume>maxVol)maxVol=b.volume;
+    barsToDraw.push({x,vol:b.volume,up:b.close>=b.open});
+  }
+  ctx.fillStyle='#efefef';
+  ctx.fillRect(0,baseY,paneW,1);
+  if(maxVol<=0)return;
+  const usableH=Math.max(1,h-topPad-bottomPad);
+  for(const bar of barsToDraw){
+    if(!bar.vol||bar.vol<=0)continue;
+    const bh2=Math.max(1,(bar.vol/maxVol)*usableH);
+    const y=baseY-bh2;
+    const x=Math.round(bar.x);
+    ctx.fillStyle=bar.up?UP_COLOR:DOWN_COLOR;
+    ctx.fillRect(x-1,y,2,bh2);
+  }
+  ctx.fillStyle='#999999';
+  ctx.font='10px -apple-system,BlinkMacSystemFont,sans-serif';
+  ctx.textAlign='right';
+  ctx.fillText(fmtVol(maxVol),paneW-3,topPad+9);
+}
+
+// ---------- Sector sorting ----------
+function isVietnameseName(name){
+  return /[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/i.test(name||'');
+}
+function sectorPriority(name){
+  if(/^(Vàng|BTC|Chỉ số)/i.test(name||''))return 0;
+  if(isVietnameseName(name))return 1;
+  return 2;
+}
+function getSortedSectorEntries(){
+  const sectors=universe.sectors||{};
+  return Object.entries(sectors).sort((a,b)=>{
+    const pa=sectorPriority(a[0]),pb=sectorPriority(b[0]);
+    if(pa!==pb)return pa-pb;
+    return a[0].localeCompare(b[0],'vi');
+  });
+}
+
+// ---------- Watchlists ----------
+function loadWatchlistsLS(){try{const a=JSON.parse(localStorage.getItem(WL_KEY)||'[]');if(Array.isArray(a))return a.filter(w=>w&&w.id&&Array.isArray(w.symbols));}catch(e){}return [];}
+function saveWatchlistsLS(){try{localStorage.setItem(WL_KEY,JSON.stringify(watchlists));}catch(e){}}
+function wlById(id){return watchlists.find(w=>w.id===id);}
+function createWatchlist(){
+  const name=(prompt('Tên watchlist mới:')||'').trim();
+  if(!name)return;
+  const id='wl_'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+  watchlists.push({id,name,symbols:[]});
+  saveWatchlistsLS();
+  currentSector='wl:'+id;
+  buildSectorOptions();
+  document.getElementById('sectorSelect').value=currentSector;
+  populateSymbolSelect(currentSector);
+  updateWlBar();
+  updateSidebarActive();
+}
+function wlAddCurrent(){
+  if(!currentSector.startsWith('wl:'))return;
+  const id=currentSector.slice(3),wl=wlById(id);
+  if(!wl)return;
+  if(!wl.symbols.includes(currentSymbol)){
+    wl.symbols.push(currentSymbol);
+    saveWatchlistsLS();
+    buildSectorOptions();
+    document.getElementById('sectorSelect').value=currentSector;
+    populateSymbolSelect(currentSector);
+    updateWlBar();
+    updateSidebarActive();
+  }
+}
+function wlRemoveSymbol(id,sym){
+  const wl=wlById(id);
+  if(!wl)return;
+  wl.symbols=wl.symbols.filter(s=>s!==sym);
+  saveWatchlistsLS();
+  buildSectorOptions();
+  document.getElementById('sectorSelect').value=currentSector;
+  populateSymbolSelect(currentSector);
+  updateWlBar();
+  updateSidebarActive();
+}
+function wlDeleteCurrent(){
+  if(!currentSector.startsWith('wl:'))return;
+  const id=currentSector.slice(3),wl=wlById(id);
+  if(!wl)return;
+  if(!confirm(`Xóa watchlist "${wl.name}"?`))return;
+  watchlists=watchlists.filter(w=>w.id!==id);
+  saveWatchlistsLS();
+  currentSector='__TOP__';
+  buildSectorOptions();
+  document.getElementById('sectorSelect').value=currentSector;
+  populateSymbolSelect(currentSector);
+  updateWlBar();
+  updateSidebarActive();
+}
+function updateWlBar(){document.getElementById('wlBar').style.display=currentSector.startsWith('wl:')?'flex':'none';}
+
+function getLiquidity(sym){const it=(universe.liquidity||{})[sym];if(it==null)return 0;return typeof it==='number'?it:Number(it.avg_vol||0);}
+function getLiveVolume(sym){const it=liveItems[sym];return it&&it.volume?it.volume:0;}
+function getLiveChange(sym){const it=liveItems[sym];return it?it.change:null;}
+function sortByVolume(syms){return [...syms].sort((a,b)=>(getLiveVolume(b)||getLiquidity(b))-(getLiveVolume(a)||getLiquidity(a))||a.localeCompare(b));}
+
+function captureSavedRange(){
+  if(!renderedBars.length)return;
+  const lr=chart.timeScale().getVisibleLogicalRange();
+  if(!lr)return;
+  const n=renderedBars.length;
+  const f=timeAt(renderedBars,lr.from),t=timeAt(renderedBars,lr.to);
+  if(f==null||t==null)return;
+  savedRange={from:f,to:t,spanBars:Math.max(10,lr.to-lr.from),toIsLast:lr.to>=n-1.5};
+  savedTf=currentTimeframe;
+}
+
+function syncVnWithMain(){
+  if(vnLoadedTf!==currentTimeframe||syncingVn||!vnBars.length||!renderedBars.length)return;
+  const mainLr=chart.timeScale().getVisibleLogicalRange();
+  if(!mainLr)return;
+  const fromTime=timeAt(renderedBars,mainLr.from),toTime=timeAt(renderedBars,mainLr.to);
+  if(fromTime==null||toTime==null)return;
+  const iFv=findIndexIn(vnBars,fromTime),iTv=findIndexIn(vnBars,toTime);
+  if(iFv<0||iTv<0)return;
+  const span=Math.max(10,mainLr.to-mainLr.from);
+  const atEnd=mainLr.to>=renderedBars.length-1-0.5;
+  const pad=atEnd?Math.max(0,mainLr.to-(renderedBars.length-1)):0;
+  syncingVn=true;
+  try{
+    if(atEnd){
+      const to=vnBars.length-1+pad;
+      let from=to-span;
+      if(from<0)from=0;
+      vnChart.timeScale().setVisibleLogicalRange({from,to});
+    }else{
+      let from=iFv,to=iTv;
+      if(to-from<10)to=from+10;
+      vnChart.timeScale().setVisibleLogicalRange({from,to});
+    }
+  }catch(e){
+    try{const vr=chart.timeScale().getVisibleRange();if(vr)vnChart.timeScale().setVisibleRange(vr);}catch(_){}
+  }
+  syncingVn=false;
+}
+
+function scheduleClampBarSpacing(){
+  clearTimeout(clampTimer);
+  clampTimer=setTimeout(()=>{
+    try{
+      const opts=chart.timeScale().options();
+      if(opts&&typeof opts.barSpacing==='number'&&opts.barSpacing>MAX_BAR_SPACING){
+        suppressSaveRange=true;
+        chart.timeScale().applyOptions({barSpacing:MAX_BAR_SPACING});
+        suppressSaveRange=false;
+        captureSavedRange();
+        drawVolumeCanvas();
+        syncVnWithMain();
+        updateMeasureUI();
+      }
+    }catch(e){}
+  },120);
+}
+
+function applyRange(keep){
+  const n=renderedBars.length;
+  if(!n)return;
+  suppressSaveRange=true;
+  let ok=false;
+  if(keep&&keep.from!=null&&keep.to!=null){
+    const iF=findIndexIn(renderedBars,keep.from),iT=findIndexIn(renderedBars,keep.to);
+    if(iF>=0&&iT>=0){
+      const span=Math.max(20,keep.spanBars||Math.abs(iT-iF));
+      if(keep.toIsLast||iT>=n-2){
+        const to=n-1+RIGHT_PAD;
+        let from=to-span;
+        if(from<0)from=0;
+        chart.timeScale().setVisibleLogicalRange({from,to});
+      }else{
+        let from=iF,to=iT;
+        if(to-from<10)to=from+10;
+        chart.timeScale().setVisibleLogicalRange({from,to});
+      }
+      ok=true;
+    }
+  }
+  if(!ok){
+    const to=n-1+RIGHT_PAD;
+    const from=Math.max(0,n-100);
+    chart.timeScale().setVisibleLogicalRange({from,to});
+  }
+  suppressSaveRange=false;
+  captureSavedRange();
+  drawVolumeCanvas();
+  syncVnWithMain();
+  updateMeasureUI();
+}
+
+chart.timeScale().subscribeVisibleLogicalRangeChange((lr)=>{
+  if(!lr)return;
+  if(!suppressSaveRange)captureSavedRange();
+  drawVolumeCanvas();
+  syncVnWithMain();
+  updateMeasureUI();
+  scheduleClampBarSpacing();
+});
+
+function resizeAllCharts(){
+  const cw=chartWrap.clientWidth,ch=chartWrap.clientHeight;
+  if(cw>0&&ch>0)chart.applyOptions({width:cw,height:ch});
+  const ic=document.getElementById('vnindexChart'),iw=ic.clientWidth,ih=ic.clientHeight;
+  if(iw>0&&ih>0)vnChart.applyOptions({width:iw,height:ih});
+  drawVolumeCanvas();
+  updateMeasureUI();
+}
+if(window.ResizeObserver){
+  new ResizeObserver(resizeAllCharts).observe(chartWrap);
+  new ResizeObserver(resizeAllCharts).observe(document.getElementById('volumeWrap'));
+  new ResizeObserver(resizeAllCharts).observe(document.getElementById('vnindexChart'));
+}
+window.addEventListener('resize',resizeAllCharts);
+
+// ---------- Đo khoảng ----------
+function fmtTimeVal(t){if(t==null)return '—';if(typeof t==='number'){const d=new Date(t*1000),p=n=>String(n).padStart(2,'0');return `${p(d.getUTCDate())}/${p(d.getUTCMonth()+1)} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;}const p=String(t).split('-');return p.length===3?`${p[2]}/${p[1]}/${p[0]}`:String(t);}
+function timeToX(t){try{const x=chart.timeScale().timeToCoordinate(t);if(x!=null)return x;}catch(e){}const idx=findIndexByTime(t);if(idx>=0){try{const x2=chart.timeScale().logicalToCoordinate(idx);if(x2!=null)return x2;}catch(e){}}return null;}
+function updateMeasureUI(){
+  const layer=document.getElementById('measureLayer');
+  const lA=document.getElementById('mLineA'),lB=document.getElementById('mLineB');
+  const info=document.getElementById('mInfo');
+  if(!measureOn||!renderedBars.length){layer.style.display='none';return;}
+  layer.style.display='block';
+  const iA=findIndexByTime(mTimeA),iB=findIndexByTime(mTimeB);
+  if(iA<0||iB<0){lA.style.display=lB.style.display=info.style.display='none';return;}
+  const xA=timeToX(mTimeA),xB=timeToX(mTimeB);
+  if(xA==null||xB==null){lA.style.display=lB.style.display=info.style.display='none';return;}
+  lA.style.display=lB.style.display=info.style.display='block';
+  lA.style.left=xA+'px';
+  lB.style.left=xB+'px';
+  const lo=Math.min(iA,iB),hi=Math.max(iA,iB);
+  const b1=renderedBars[lo],b2=renderedBars[hi];
+  const sessions=hi-lo+1;
+  const delta=b2.close-b1.close;
+  const pct=b1.close?(delta/b1.close*100):0;
+  let hiP=-Infinity,loP=Infinity;
+  for(let i=lo;i<=hi;i++){if(renderedBars[i].high>hiP)hiP=renderedBars[i].high;if(renderedBars[i].low<loP)loP=renderedBars[i].low;}
+  const arrow=delta>0?'▲':delta<0?'▼':'■';
+  info.innerHTML=`<b>A</b> ${fmtTimeVal(b1.time)} → <b>B</b> ${fmtTimeVal(b2.time)} · <b>${sessions}</b> phiên · ${arrow} ${delta>=0?'+':''}${delta.toFixed(2)} (${pct>=0?'+':''}${pct.toFixed(2)}%) · H ${hiP.toFixed(2)} / L ${loP.toFixed(2)}`;
+  const paneW=getPaneWidth();
+  const minX=Math.min(xA,xB),maxX=Math.max(xA,xB);
+  const width=Math.abs(xB-xA);
+  const infoW=Math.min(Math.max(220,width),520);
+  let infoLeft=Math.min(minX,maxX-infoW);
+  if(infoLeft<4)infoLeft=4;
+  if(infoLeft+infoW>paneW-4)infoLeft=Math.max(4,paneW-4-infoW);
+  info.style.left=infoLeft+'px';
+}
+function setupMeasureDrag(el,which){
+  el.addEventListener('pointerdown',(e)=>{
+    e.preventDefault();e.stopPropagation();
+    el.setPointerCapture(e.pointerId);
+    el.classList.add('dragging');
+    const move=(ev)=>{
+      const rect=chartWrap.getBoundingClientRect();
+      const paneW=getPaneWidth();
+      const x=Math.max(0,Math.min(paneW,ev.clientX-rect.left));
+      let idx=Math.round(chart.timeScale().coordinateToLogical(x));
+      if(isNaN(idx)||!renderedBars.length)return;
+      idx=Math.max(0,Math.min(renderedBars.length-1,idx));
+      if(which==='A')mTimeA=renderedBars[idx].time;else mTimeB=renderedBars[idx].time;
+      updateMeasureUI();
     };
-
-    const volumeSeries = chart.addHistogramSeries({
-      priceFormat: { type: 'volume' },
-      priceScaleId: 'volume',
-      priceLineVisible: false,
-    });
-    chart.priceScale('volume').applyOptions({ scaleMargins: { top: 0.75, bottom: 0 } });
-
-    // ---------- VNINDEX: chỉ thanh giá, không volume ----------
-    const vnContainer = document.getElementById('vnindexChart');
-    const vnChart = LightweightCharts.createChart(vnContainer, {
-      layout: { background: { color: '#ffffff' }, textColor: '#333333' },
-      grid: { vertLines: { color: '#f2f2f2' }, horzLines: { color: '#f2f2f2' } },
-      crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
-      rightPriceScale: { borderColor: '#dddddd', scaleMargins: { top: 0.08, bottom: 0.08 } },
-      timeScale: { borderColor: '#dddddd', timeVisible: true, secondsVisible: false, visible: false },
-    });
-    const vnPriceSeries = vnChart.addBarSeries({
-      upColor: '#089981',
-      downColor: '#ef5350',
-      thinBars: false,
-    });
-
-    let syncingRange = false;
-
-    // Đồng bộ vùng thời gian chart chính -> VNINDEX
-    chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
-      if (!range || syncingRange || vnIndexLoadedTf !== currentTimeframe) return;
-      syncingRange = true;
-      try {
-        vnChart.timeScale().setVisibleLogicalRange(range);
-      } catch (e) {}
-      syncingRange = false;
-    });
-
-    function syncVnToMain() {
-      if (vnIndexLoadedTf !== currentTimeframe) return;
-      const range = chart.timeScale().getVisibleLogicalRange();
-      if (!range) return;
-      try {
-        vnChart.timeScale().setVisibleLogicalRange(range);
-      } catch (e) {}
-    }
-
-    function resizeAllCharts() {
-      const cw = chartContainer.clientWidth;
-      const ch = chartContainer.clientHeight;
-      if (cw > 0 && ch > 0) chart.applyOptions({ width: cw, height: ch });
-      const vw = vnContainer.clientWidth;
-      const vh = vnContainer.clientHeight;
-      if (vw > 0 && vh > 0) vnChart.applyOptions({ width: vw, height: vh });
-    }
-
-    if (window.ResizeObserver) {
-      new ResizeObserver(resizeAllCharts).observe(chartContainer);
-      new ResizeObserver(resizeAllCharts).observe(vnContainer);
-    }
-
-    function nowVn() { return new Date(Date.now() + 7 * 3600 * 1000); }
-
-    function vnDateTimeString() {
-      const d = nowVn();
-      const hh = String(d.getUTCHours()).padStart(2, '0');
-      const mm = String(d.getUTCMinutes()).padStart(2, '0');
-      const ss = String(d.getUTCSeconds()).padStart(2, '0');
-      const dd = String(d.getUTCDate()).padStart(2, '0');
-      const mo = String(d.getUTCMonth() + 1).padStart(2, '0');
-      return `${dd}/${mo} ${hh}:${mm}:${ss}`;
-    }
-
-    function isHoliday(dUtcVn) {
-      const key = `${dUtcVn.getUTCFullYear()}-${String(dUtcVn.getUTCMonth()+1).padStart(2,'0')}-${String(dUtcVn.getUTCDate()).padStart(2,'0')}`;
-      return VN_HOLIDAYS.has(key);
-    }
-
-    function isTradingNowVn() {
-      const d = nowVn();
-      const dow = d.getUTCDay();
-      if (dow === 0 || dow === 6) return false;
-      if (isHoliday(d)) return false;
-      const mins = d.getUTCHours() * 60 + d.getUTCMinutes();
-      return (mins >= 8 * 60 + 55 && mins < 11 * 60 + 35) ||
-             (mins >= 12 * 60 + 55 && mins < 15 * 60 + 5);
-    }
-
-    function msUntilNextCheckpoint() {
-      const d = nowVn();
-      const curMs = (d.getUTCHours()*3600 + d.getUTCMinutes()*60 + d.getUTCSeconds())*1000 + d.getUTCMilliseconds();
-      const dow = d.getUTCDay();
-      const holiday = isHoliday(d);
-      const isTradingDay = dow >= 1 && dow <= 5 && !holiday;
-
-      if (isTradingDay) {
-        const t1135 = (11*60 + 35) * 60 * 1000;
-        const t1505 = (15*60 + 5) * 60 * 1000;
-        if (curMs < t1135) return t1135 - curMs;
-        if (curMs < t1505) return t1505 - curMs;
+    const up=()=>{
+      el.classList.remove('dragging');
+      el.removeEventListener('pointermove',move);
+      el.removeEventListener('pointerup',up);
+      el.removeEventListener('pointercancel',up);
+    };
+    el.addEventListener('pointermove',move);
+    el.addEventListener('pointerup',up);
+    el.addEventListener('pointercancel',up);
+  });
+}
+setupMeasureDrag(document.getElementById('mLineA'),'A');
+setupMeasureDrag(document.getElementById('mLineB'),'B');
+function toggleMeasure(){
+  measureOn=!measureOn;
+  document.getElementById('btnMeasure').classList.toggle('active',measureOn);
+  if(measureOn&&renderedBars.length){
+    const needInit=(mTimeA==null||findIndexByTime(mTimeA)<0||mTimeB==null||findIndexByTime(mTimeB)<0);
+    if(needInit){
+      const lr=chart.timeScale().getVisibleLogicalRange();
+      const n=renderedBars.length;
+      let a=Math.max(0,n-20),b=n-1;
+      if(lr){
+        const start=Math.max(0,Math.floor(lr.from));
+        const end=Math.min(n-1,Math.ceil(lr.to));
+        const span=Math.max(1,end-start);
+        a=Math.max(0,Math.min(n-1,start+Math.floor(span*0.33)));
+        b=Math.max(0,Math.min(n-1,start+Math.floor(span*0.66)));
+        if(b<=a){if(a<n-1)b=a+1;else if(a>0)a=b-1;}
       }
+      mTimeA=renderedBars[a].time;
+      mTimeB=renderedBars[b].time;
+    }
+  }
+  updateMeasureUI();
+}
 
-      for (let i = 1; i <= 60; i++) {
-        const next = new Date(d.getTime() + i * 86400000);
-        const ndw = next.getUTCDay();
-        if (ndw >= 1 && ndw <= 5 && !isHoliday(next)) {
-          const t1135 = (11*60 + 35) * 60 * 1000;
-          return i * 86400000 - curMs + t1135;
-        }
+// ---------- Sidebar ----------
+function makeSidebarItem(sym){
+  const div=document.createElement('div');
+  div.className='sidebar-item'+(sym===currentSymbol?' active':'');
+  div.dataset.symbol=sym;
+  div.onclick=()=>selectFromSidebar(sym);
+  const vol=getLiveVolume(sym),chg=getLiveChange(sym);
+  const volStr=vol>0?fmtVol(vol):`KLTB: ${fmtVol(getLiquidity(sym))}`;
+  const arrow=chg>0.005?'▲ ':chg<-0.005?'▼ ':'';
+  div.title=`KL phiên: ${vol>0?fmtVol(vol):'—'} · Biên độ so với đóng cửa phiên trước: ${fmtPct(chg)}`;
+  div.innerHTML=`<span class="sym">${sym}</span><span class="meta"><span class="vol">KL: ${volStr}</span><span class="pct ${pctClass(chg)}">${arrow}${fmtPct(chg)}</span></span>`;
+  if(currentSector.startsWith('wl:')){
+    const id=currentSector.slice(3);
+    const del=document.createElement('span');
+    del.className='wl-del';
+    del.textContent='×';
+    del.title='Xóa khỏi watchlist';
+    del.onclick=(ev)=>{ev.stopPropagation();wlRemoveSymbol(id,sym);};
+    div.appendChild(del);
+  }
+  return div;
+}
+function renderSidebar(sectorValue,resetScroll=false){
+  const container=document.getElementById('symbolListContainer');
+  const titleEl=document.getElementById('sidebarTitle'),countEl=document.getElementById('sidebarCount');
+  const prevScroll=container.scrollTop;
+  container.innerHTML='';
+  const sectors=universe.sectors||{};
+  if(sectorValue==='__TOP__'){
+    const syms=sortByVolume([...new Set(Object.values(sectors).flat())]);
+    titleEl.textContent='KL phiên cao → thấp';
+    countEl.textContent=`${syms.length} mã`;
+    syms.forEach(s=>container.appendChild(makeSidebarItem(s)));
+  }else if(sectorValue==='__ALL__'){
+    const allSyms=[...new Set(Object.values(sectors).flat())];
+    titleEl.textContent='Tất cả ngành';
+    countEl.textContent=`${allSyms.length} mã`;
+    for(const [sec,syms] of getSortedSectorEntries()){
+      const grp=document.createElement('div');
+      grp.className='sidebar-group';
+      grp.textContent=`${sec} (${syms.length})`;
+      container.appendChild(grp);
+      sortByVolume(syms).forEach(s=>container.appendChild(makeSidebarItem(s)));
+    }
+  }else if(sectorValue.startsWith('wl:')){
+    const wl=wlById(sectorValue.slice(3));
+    if(wl){
+      const syms=sortByVolume(wl.symbols.slice());
+      titleEl.textContent='★ '+wl.name;
+      countEl.textContent=`${syms.length} mã`;
+      if(!syms.length){
+        const d=document.createElement('div');
+        d.className='wl-empty';
+        d.textContent='Chưa có mã. Chọn mã ở trên rồi bấm "＋ Mã" để thêm.';
+        container.appendChild(d);
       }
-      return 86400000;
+      syms.forEach(s=>container.appendChild(makeSidebarItem(s)));
     }
-
-    function scheduleNextCheckpoint() {
-      clearTimeout(nextTimer);
-      nextTimer = setTimeout(() => loadData(true), msUntilNextCheckpoint());
+  }else{
+    const syms=sortByVolume(sectors[sectorValue]||[]);
+    titleEl.textContent=sectorValue;
+    countEl.textContent=`${syms.length} mã`;
+    syms.forEach(s=>container.appendChild(makeSidebarItem(s)));
+  }
+  container.scrollTop=resetScroll?0:prevScroll;
+}
+function updateSidebarActive(){document.querySelectorAll('.sidebar-item').forEach(el=>el.classList.toggle('active',el.dataset.symbol===currentSymbol));}
+async function refreshVolumes(){
+  try{
+    const json=await fetchJsonWithRetry('/api/volumes',2);
+    if(json&&json.items){
+      liveItems=Object.assign({},liveItems,json.items);
+      renderSidebar(currentSector);
     }
+  }catch(e){console.warn('Không tải được volume phiên',e);}
+}
 
-    function setStatus(text, mode = 'ok') {
-      const dot = document.getElementById('statusDot');
-      dot.className = 'dot' + (mode === 'ok' ? '' : mode === 'warn' ? ' warn' : ' off');
-      document.getElementById('statusText').textContent = text;
+function buildSectorOptions(){
+  const sectorSel=document.getElementById('sectorSelect');
+  sectorSel.innerHTML='';
+  const sectors=universe.sectors||{};
+  const allSyms=[...new Set(Object.values(sectors).flat())];
+  const allCount=allSyms.length||universe.total||0;
+  const addOpt=(v,t)=>{const o=document.createElement('option');o.value=v;o.textContent=t;sectorSel.appendChild(o);};
+  addOpt('__TOP__',`🏆 KL phiên cao → thấp (${allCount} mã)`);
+  addOpt('__ALL__',`Tất cả ngành (${allCount} mã)`);
+  for(const wl of watchlists)addOpt('wl:'+wl.id,`★ ${wl.name} (${wl.symbols.length})`);
+  for(const [sec,syms] of getSortedSectorEntries())addOpt(sec,`${sec} (${syms.length})`);
+  if([...sectorSel.options].some(o=>o.value===currentSector))sectorSel.value=currentSector;
+  else{currentSector='__TOP__';sectorSel.value='__TOP__';}
+}
+async function loadUniverse(){
+  watchlists=loadWatchlistsLS();
+  try{const data=await fetchJsonWithRetry('/api/universe',3);if(data&&data.sectors)universe=data;}catch(e){console.warn('Không tải được universe',e);}
+  await refreshVolumes();
+  buildSectorOptions();
+  currentSector=document.getElementById('sectorSelect').value;
+  populateSymbolSelect(currentSector);
+  updateWlBar();
+}
+function populateSymbolSelect(selectedSector){
+  const symSel=document.getElementById('symbolSelect');
+  symSel.innerHTML='';
+  const sectors=universe.sectors||{};
+  const allSyms=sortByVolume([...new Set(Object.values(sectors).flat())]);
+  const addOpt=(parent,s)=>{const o=document.createElement('option');o.value=s;o.textContent=s;parent.appendChild(o);};
+  if(!allSyms.length)addOpt(symSel,'VCB');
+  else if(selectedSector==='__TOP__')allSyms.forEach(s=>addOpt(symSel,s));
+  else if(selectedSector==='__ALL__'){
+    for(const [sec,syms] of getSortedSectorEntries()){
+      const grp=document.createElement('optgroup');grp.label=sec;
+      sortByVolume(syms).forEach(s=>addOpt(grp,s));
+      symSel.appendChild(grp);
     }
+  }else if(selectedSector.startsWith('wl:')){
+    const wl=wlById(selectedSector.slice(3));
+    const syms=wl?sortByVolume(wl.symbols.slice()):[];
+    if(syms.length)syms.forEach(s=>addOpt(symSel,s));
+    else addOpt(symSel,currentSymbol||'VCB');
+  }else sortByVolume(sectors[selectedSector]||[]).forEach(s=>addOpt(symSel,s));
+  if([...symSel.options].some(o=>o.value===currentSymbol))symSel.value=currentSymbol;
+  else if(symSel.options.length){currentSymbol=symSel.options[0].value;symSel.value=currentSymbol;}
+  renderSidebar(selectedSector,true);
+}
 
-    async function fetchJsonWithRetry(url, maxAttempts = 5) {
-      let lastErr = null;
-      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-        try {
-          const res = await fetch(url, { cache: 'no-store' });
-          if (res.ok) return await res.json();
-          lastErr = new Error('HTTP ' + res.status);
-          if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
-            break;
-          }
-        } catch (e) {
-          lastErr = e;
-        }
-        if (attempt < maxAttempts) {
-          setStatus(`Đang đánh thức server / thử lại (${attempt}/${maxAttempts})...`, 'warn');
-          await new Promise(r => setTimeout(r, 3000));
-        }
-      }
-      throw lastErr || new Error('Fetch failed');
+// ---------- Legend & render ----------
+function toggleSeries(key){
+  visible[key]=!visible[key];
+  seriesMap[key].applyOptions({visible:visible[key]});
+  const lbl=document.getElementById('lbl'+key.replace('ma','Ma'));
+  if(lbl)lbl.classList.toggle('off',!visible[key]);
+}
+function updateLegend(d){
+  if(!d)return;
+  const pct=d.open?((d.close-d.open)/d.open*100).toFixed(2):'0.00';
+  document.getElementById('lblCandle').textContent=`■ O:${d.open} H:${d.high} L:${d.low} C:${d.close} (${pct}%)`;
+  document.getElementById('lblMa10').textContent=`— MA10: ${d.ma10!=null?d.ma10.toFixed(2):'-'}`;
+  document.getElementById('lblMa50').textContent=`— MA50: ${d.ma50!=null?d.ma50.toFixed(2):'-'}`;
+  document.getElementById('lblVol').textContent=`■ KL: ${fmtVol(d.volume)}`;
+}
+chart.subscribeCrosshairMove((param)=>{
+  if(!param.time){if(renderedBars.length)updateLegend(renderedBars[renderedBars.length-1]);return;}
+  const b=renderedBars.find(x=>x.time===param.time);
+  if(b)updateLegend(b);
+});
+function renderData(data,tf){
+  renderedBars=data.filter(d=>d.open!=null&&d.high!=null&&d.low!=null&&d.close!=null).map(d=>({
+    time:itemKeyFor(d,tf),open:d.open,high:d.high,low:d.low,close:d.close,
+    volume:d.volume||0,ma10:d.ma10,ma50:d.ma50
+  }));
+  if(!renderedBars.length)throw new Error('Không có thanh hợp lệ');
+  const pUp=[],pDown=[];
+  for(const b of renderedBars){
+    const bar={time:b.time,open:b.close,high:b.high,low:b.low,close:b.close};
+    if(b.close>=b.open)pUp.push(bar);else pDown.push(bar);
+  }
+  priceUp.setData(pUp);
+  priceDown.setData(pDown);
+  seriesMap.ma10.setData(renderedBars.filter(b=>b.ma10!=null).map(b=>({time:b.time,value:b.ma10})));
+  seriesMap.ma50.setData(renderedBars.filter(b=>b.ma50!=null).map(b=>({time:b.time,value:b.ma50})));
+  requestAnimationFrame(drawVolumeCanvas);
+}
+
+// ---------- VNINDEX ----------
+async function loadVnIndex(force=false){
+  if(!force&&vnRequestTf===currentTimeframe&&vnBars.length){
+    if(vnLoadedTf===currentTimeframe)syncVnWithMain();else vnChart.timeScale().fitContent();
+    return;
+  }
+  const seq=++vnLoadSeq;
+  const reqTf=currentTimeframe;
+  let tf=reqTf,json=null;
+  try{json=await fetchJsonWithRetry(`/api/ohlcv/VNINDEX?timeframe=${tf}&limit=200`,3);}
+  catch(e){
+    if(tf!=='1D'){
+      try{tf='1D';json=await fetchJsonWithRetry('/api/ohlcv/VNINDEX?timeframe=1D&limit=200',3);}
+      catch(e2){if(seq===vnLoadSeq)vnLoadedTf=null;return;}
+    }else{if(seq===vnLoadSeq)vnLoadedTf=null;return;}
+  }
+  if(seq!==vnLoadSeq||reqTf!==currentTimeframe)return;
+  const data=json.data||[];
+  if(!data.length){vnLoadedTf=null;return;}
+  vnBars=data.filter(d=>d.open!=null&&d.high!=null&&d.low!=null&&d.close!=null).map(d=>({
+    time:itemKeyFor(d,tf),open:d.open,high:d.high,low:d.low,close:d.close
+  }));
+  if(!vnBars.length){vnLoadedTf=null;return;}
+  vnPriceSeries.setData(vnBars);
+  vnLoadedTf=tf;
+  vnRequestTf=reqTf;
+  document.getElementById('vnindexLabel').textContent=tf===currentTimeframe?'VNINDEX':`VNINDEX (${tf})`;
+  if(tf===currentTimeframe)syncVnWithMain();
+  else vnChart.timeScale().fitContent();
+}
+
+// ---------- Load dữ liệu ----------
+async function loadData(refreshVn=false){
+  const seq=++loadSeq;
+  const sym=currentSymbol,tf=currentTimeframe;
+  setStatus(`Đang tải ${sym} (${tf})...`,'warn');
+  try{
+    const json=await fetchJsonWithRetry(`/api/ohlcv/${sym}?timeframe=${tf}&limit=200`,5);
+    if(seq!==loadSeq)return;
+    const data=json.data||[];
+    if(!data.length)throw new Error('Dữ liệu rỗng');
+    renderData(data,tf);
+    const upperSym=sym.toUpperCase();
+    if((upperSym==="XAUUSD"||upperSym==="BTCUSD")&&data.length>=2){
+      const last=data[data.length-1],prev=data[data.length-2];
+      const chg=prev.close?((last.close-prev.close)/prev.close*100):null;
+      liveItems[upperSym]={volume:last.volume||0,close:last.close,change:chg};
+      renderSidebar(currentSector);
     }
+    updateLegend(renderedBars[renderedBars.length-1]);
+    if(json.avg_vol>0){if(!universe.liquidity)universe.liquidity={};universe.liquidity[sym]={avg_vol:json.avg_vol};}
+    const keepRange=(savedTf===tf)?savedRange:null;
+    applyRange(keepRange);
+    const it=liveItems[sym];
+    const liveVol=it?it.volume:0,liveChg=it?it.change:null;
+    const tfLabel=tf==='1D'?'Ngày':tf==='1W'?'Tuần':'5 phút';
+    const chgStr=liveChg!=null?` · ${fmtPct(liveChg)}`:'';
+    const offStr=isTradingNowVn()?'':' · ngoài phiên (KL phiên gần nhất)';
+    setStatus(`Cập nhật ${vnDateTimeString()} · ${sym} (${json.sector||'—'}) · KL ${fmtVol(liveVol)}${chgStr}${offStr} · ${tfLabel}`,'ok');
+    loadVnIndex(refreshVn);
+    scheduleNextCheckpoint();
+  }catch(e){
+    if(seq!==loadSeq)return;
+    setStatus(`Lỗi tải dữ liệu (${e.message||e}) · ${vnDateTimeString()}`,'off');
+    scheduleNextCheckpoint();
+  }
+}
 
-    function fmtVol(v) {
-      if (v == null || v <= 0) return '—';
-      if (v >= 1e6) return (v / 1e6).toFixed(2) + 'M';
-      if (v >= 1e3) return (v / 1e3).toFixed(1) + 'K';
-      return Math.round(v).toString();
-    }
+// ---------- Handlers ----------
+function onSectorChange(){
+  currentSector=document.getElementById('sectorSelect').value;
+  populateSymbolSelect(currentSector);
+  updateWlBar();
+  onSymbolChange();
+  refreshVolumes();
+}
+function onSymbolChange(){
+  currentSymbol=document.getElementById('symbolSelect').value;
+  updateSidebarActive();
+  loadData();
+}
+function selectFromSidebar(sym){
+  if(currentSymbol===sym)return;
+  currentSymbol=sym;
+  const symSel=document.getElementById('symbolSelect');
+  if([...symSel.options].some(o=>o.value===sym))symSel.value=sym;
+  updateSidebarActive();
+  loadData();
+}
+function setTimeframe(tf){
+  if(currentTimeframe===tf)return;
+  currentTimeframe=tf;
+  savedRange=null;savedTf=null;
+  document.querySelectorAll('.tf-btn').forEach(b=>b.classList.remove('active'));
+  document.getElementById(tf==='1D'?'tf1D':tf==='1W'?'tf1W':'tf5m').classList.add('active');
+  loadData();
+}
+function manualRefresh(){refreshVolumes();loadData(true);}
 
-    function getLiquidity(sym) {
-      const item = (universe.liquidity || {})[sym];
-      if (item == null) return 0;
-      if (typeof item === 'number') return item;
-      return Number(item.avg_vol || 0);
-    }
+setInterval(()=>{if(isTradingNowVn())refreshVolumes();},15000);
+setInterval(()=>{if(!isTradingNowVn())refreshVolumes();},300000);
 
-    function getLiveVolume(sym) {
-      const it = liveItems[sym];
-      if (!it) return 0;
-      return Number(it.volume || 0);
-    }
-
-    function getLiveChangePct(sym) {
-      const it = liveItems[sym];
-      if (!it) return null;
-      if (it.change != null && !isNaN(it.change)) return Number(it.change);
-      if (it.change_abs != null && it.close && it.close - it.change_abs !== 0) {
-        const prev = it.close - it.change_abs;
-        return (it.change_abs / prev) * 100;
-      }
-      return null;
-    }
-
-    function getSortVolume(sym) {
-      const lv = getLiveVolume(sym);
-      if (lv > 0) return lv;
-      return getLiquidity(sym);
-    }
-
-    function sortByLiveVolume(syms) {
-      return [...syms].sort((a, b) => getSortVolume(b) - getSortVolume(a) || a.localeCompare(b));
-    }
-
-    function itemKeyFor(d, tf) {
-      return tf === '5m' ? d.ts : d.date;
-    }
-
-    function formatPctSpan(sym) {
-      const pct = getLiveChangePct(sym);
-      if (pct == null || isNaN(pct)) return `<span class="pct flat">—</span>`;
-      const sign = pct > 0 ? '+' : '';
-      const cls = pct > 0.0001 ? 'up' : pct < -0.0001 ? 'down' : 'flat';
-      return `<span class="pct ${cls}">${sign}${pct.toFixed(2)}%</span>`;
-    }
-
-    function makeSidebarItem(sym) {
-      const div = document.createElement('div');
-      div.className = 'sidebar-item' + (sym === currentSymbol ? ' active' : '');
-      div.dataset.symbol = sym;
-      div.onclick = () => selectFromSidebar(sym);
-      const vol = getLiveVolume(sym) || getLiquidity(sym);
-      div.innerHTML = `
-        <span class="sym">${sym}</span>
-        <span class="meta">
-          <span class="vol">KL: ${fmtVol(vol)}</span>
-          ${formatPctSpan(sym)}
-        </span>
-      `;
-      return div;
-    }
-
-    function renderSidebar(sectorValue) {
-      const container = document.getElementById('symbolListContainer');
-      const titleEl = document.getElementById('sidebarTitle');
-      const countEl = document.getElementById('sidebarCount');
-      container.innerHTML = '';
-
-      const sectors = universe.sectors || {};
-
-      if (sectorValue === '__TOP__') {
-        const syms = universe.sorted_symbols && universe.sorted_symbols.length
-          ? universe.sorted_symbols
-          : Object.values(sectors).flat();
-        const sorted = sortByLiveVolume(syms);
-        titleEl.textContent = 'KL phiên cao → thấp';
-        countEl.textContent = `${sorted.length} mã`;
-        sorted.forEach(s => container.appendChild(makeSidebarItem(s)));
-        return;
-      }
-
-      if (sectorValue === '__ALL__') {
-        const allCount = universe.total || Object.values(sectors).flat().length;
-        titleEl.textContent = 'Tất cả ngành';
-        countEl.textContent = `${allCount} mã`;
-        for (const [sec, syms] of Object.entries(sectors)) {
-          const grp = document.createElement('div');
-          grp.className = 'sidebar-group';
-          grp.textContent = `${sec} (${syms.length})`;
-          container.appendChild(grp);
-          sortByLiveVolume(syms).forEach(s => container.appendChild(makeSidebarItem(s)));
-        }
-        return;
-      }
-
-      const syms = sortByLiveVolume(sectors[sectorValue] || []);
-      titleEl.textContent = sectorValue;
-      countEl.textContent = `${syms.length} mã`;
-      syms.forEach(s => container.appendChild(makeSidebarItem(s)));
-    }
-
-    function updateSidebarActive() {
-      document.querySelectorAll('.sidebar-item').forEach(el => {
-        el.classList.toggle('active', el.dataset.symbol === currentSymbol);
-      });
-    }
-
-    function selectFromSidebar(sym) {
-      currentSymbol = sym;
-      const symSel = document.getElementById('symbolSelect');
-      if ([...symSel.options].some(o => o.value === sym)) {
-        symSel.value = sym;
-      }
-      updateSidebarActive();
-      loadData(true);
-    }
-
-    async function refreshVolumes() {
-      try {
-        const json = await fetchJsonWithRetry('/api/volumes', 2);
-        if (json && json.items) {
-          liveItems = json.items;
-          renderSidebar(currentSector);
-          updateSidebarActive();
-        }
-      } catch (e) {
-        console.warn('Không tải được KL phiên', e);
-      }
-    }
-
-    async function loadUniverse() {
-      try {
-        const data = await fetchJsonWithRetry('/api/universe', 3);
-        if (data && data.sectors) {
-          universe = data;
-        }
-      } catch (e) {
-        console.warn('Không tải được universe', e);
-      }
-
-      await refreshVolumes();
-
-      const sectorSel = document.getElementById('sectorSelect');
-      sectorSel.innerHTML = '';
-
-      const optTop = document.createElement('option');
-      optTop.value = '__TOP__';
-      optTop.textContent = `🏆 KL phiên cao → thấp (${universe.total || 0} mã)`;
-      sectorSel.appendChild(optTop);
-
-      const optAll = document.createElement('option');
-      optAll.value = '__ALL__';
-      optAll.textContent = `Tất cả ngành (${universe.total || 0} mã)`;
-      sectorSel.appendChild(optAll);
-
-      for (const [sec, syms] of Object.entries(universe.sectors || {})) {
-        const opt = document.createElement('option');
-        opt.value = sec;
-        opt.textContent = `${sec} (${syms.length})`;
-        sectorSel.appendChild(opt);
-      }
-      sectorSel.value = '__TOP__';
-      currentSector = '__TOP__';
-      populateSymbolSelect('__TOP__');
-    }
-
-    function populateSymbolSelect(selectedSector) {
-      const symSel = document.getElementById('symbolSelect');
-      symSel.innerHTML = '';
-      const sectors = universe.sectors || {};
-      const allSyms = universe.sorted_symbols && universe.sorted_symbols.length
-        ? universe.sorted_symbols
-        : Object.values(sectors).flat();
-
-      if (!allSyms.length) {
-        const opt = document.createElement('option');
-        opt.value = 'VCB'; opt.textContent = 'VCB';
-        symSel.appendChild(opt);
-      } else if (selectedSector === '__TOP__') {
-        sortByLiveVolume(allSyms).forEach(s => {
-          const opt = document.createElement('option');
-          opt.value = s;
-          opt.textContent = `${s} · KL: ${fmtVol(getLiveVolume(s) || getLiquidity(s))}`;
-          symSel.appendChild(opt);
-        });
-      } else if (selectedSector === '__ALL__') {
-        for (const [sec, syms] of Object.entries(sectors)) {
-          const grp = document.createElement('optgroup');
-          grp.label = sec;
-          sortByLiveVolume(syms).forEach(s => {
-            const opt = document.createElement('option');
-            opt.value = s;
-            opt.textContent = `${s} · KL: ${fmtVol(getLiveVolume(s) || getLiquidity(s))}`;
-            grp.appendChild(opt);
-          });
-          symSel.appendChild(grp);
-        }
-      } else {
-        sortByLiveVolume(sectors[selectedSector] || []).forEach(s => {
-          const opt = document.createElement('option');
-          opt.value = s;
-          opt.textContent = `${s} · KL: ${fmtVol(getLiveVolume(s) || getLiquidity(s))}`;
-          symSel.appendChild(opt);
-        });
-      }
-
-      if ([...symSel.options].some(o => o.value === currentSymbol)) {
-        symSel.value = currentSymbol;
-      } else if (symSel.options.length) {
-        currentSymbol = symSel.options[0].value;
-        symSel.value = currentSymbol;
-      }
-      renderSidebar(selectedSector);
-    }
-
-    function onSectorChange() {
-      currentSector = document.getElementById('sectorSelect').value;
-      populateSymbolSelect(currentSector);
-      onSymbolChange();
-      refreshVolumes();
-    }
-
-    function onSymbolChange() {
-      currentSymbol = document.getElementById('symbolSelect').value;
-      updateSidebarActive();
-      loadData(true);
-    }
-
-    function setTimeframe(tf) {
-      currentTimeframe = tf;
-      document.querySelectorAll('.tf-btn').forEach(b => b.classList.remove('active'));
-      document.getElementById(tf === '1D' ? 'tf1D' : tf === '1W' ? 'tf1W' : 'tf5m').classList.add('active');
-      loadData(true);
-    }
-
-    function manualRefresh() {
-      refreshVolumes();
-      loadData(true);
-    }
-
-    function toggleSeries(key) {
-      visible[key] = !visible[key];
-      seriesMap[key].applyOptions({ visible: visible[key] });
-      const lbl = document.getElementById('lbl' + key.replace('_', '').toUpperCase().replace('MA', 'Ma'));
-      if (lbl) lbl.classList.toggle('off', !visible[key]);
-    }
-
-    function updateLegend(d) {
-      if (!d) return;
-      const c = d.close, o = d.open;
-      const pct = o ? ((c - o) / o * 100).toFixed(2) : '0.00';
-      document.getElementById('lblCandle').textContent = `■ O:${d.open} H:${d.high} L:${d.low} C:${d.close} (${pct}%)`;
-      document.getElementById('lblMa10').textContent = `— MA10: ${d.ma10 != null ? d.ma10.toFixed(2) : '-'}`;
-      document.getElementById('lblMa50').textContent = `— MA50: ${d.ma50 != null ? d.ma50.toFixed(2) : '-'}`;
-      document.getElementById('lblVol').textContent = `■ KL: ${fmtVol(d.volume)}`;
-    }
-
-    chart.subscribeCrosshairMove((param) => {
-      if (!param.time) {
-        hoverKey = null;
-        if (lastData.length) updateLegend(lastData[lastData.length - 1]);
-        return;
-      }
-      hoverKey = param.time;
-      const d = lastData.find(x => itemKeyFor(x, currentTimeframe) === param.time);
-      if (d) updateLegend(d);
-    });
-
-    function renderData(data) {
-      const tf = currentTimeframe;
-      const bars = data
-        .filter(d => d.open != null && d.high != null && d.low != null && d.close != null)
-        .map(d => ({ time: itemKeyFor(d, tf), open: d.open, high: d.high, low: d.low, close: d.close }));
-      if (!bars.length) throw new Error('Không có dữ liệu thanh giá');
-
-      priceSeries.setData(bars);
-
-      const toLine = (key) =>
-        data.filter(d => d[key] != null).map(d => ({ time: itemKeyFor(d, tf), value: d[key] }));
-
-      seriesMap.ma10.setData(toLine('ma10'));
-      seriesMap.ma50.setData(toLine('ma50'));
-
-      volumeSeries.setData(data.map(d => ({
-        time: itemKeyFor(d, tf),
-        value: d.volume || 0,
-        color: d.close >= d.open ? 'rgba(8, 153, 129, 0.55)' : 'rgba(239, 83, 80, 0.55)',
-      })));
-
-      chart.timeScale().fitContent();
-    }
-
-    async function loadVnIndex() {
-      const tfWanted = currentTimeframe;
-      let tfUsed = tfWanted;
-      let json = null;
-      try {
-        json = await fetchJsonWithRetry(`/api/ohlcv/VNINDEX?timeframe=${tfWanted}&limit=200`, 3);
-      } catch (e) {
-        if (tfWanted !== '1D') {
-          try {
-            tfUsed = '1D';
-            json = await fetchJsonWithRetry(`/api/ohlcv/VNINDEX?timeframe=1D&limit=200`, 3);
-          } catch (e2) {
-            console.warn('VNINDEX load failed', e2);
-            return;
-          }
-        } else {
-          console.warn('VNINDEX load failed', e);
-          return;
-        }
-      }
-
-      const data = json.data || [];
-      if (!data.length) return;
-
-      const bars = data
-        .filter(d => d.open != null && d.high != null && d.low != null && d.close != null)
-        .map(d => ({ time: itemKeyFor(d, tfUsed), open: d.open, high: d.high, low: d.low, close: d.close }));
-
-      vnPriceSeries.setData(bars);
-      vnChart.timeScale().fitContent();
-      vnIndexLoadedTf = tfUsed;
-
-      if (tfUsed === currentTimeframe) {
-        requestAnimationFrame(() => syncVnToMain());
-      }
-    }
-
-    async function loadData(resetZoom = false) {
-      const seq = ++loadSeq;
-      const sym = currentSymbol;
-      const tf = currentTimeframe;
-      setStatus(`Đang tải ${sym} (${tf})...`, 'warn');
-
-      try {
-        const json = await fetchJsonWithRetry(`/api/ohlcv/${sym}?timeframe=${tf}&limit=200`, 5);
-        if (seq !== loadSeq) return;
-
-        const data = json.data || [];
-        if (!data.length) throw new Error('Dữ liệu rỗng');
-
-        lastData = data;
-        hoverKey = null;
-        renderData(lastData);
-        updateLegend(lastData[lastData.length - 1]);
-
-        if (json.avg_vol && json.avg_vol > 0) {
-          if (!universe.liquidity) universe.liquidity = {};
-          universe.liquidity[sym] = { avg_vol: json.avg_vol };
-        }
-
-        const tfLabel = tf === '1D' ? 'Ngày' : tf === '1W' ? 'Tuần' : '5 phút';
-        const liveVol = getLiveVolume(sym);
-        const pct = getLiveChangePct(sym);
-        const pctText = pct != null ? `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%` : '—';
-        setStatus(`Cập nhật ${vnDateTimeString()} · ${sym} (${json.sector || '—'}) · KL ${fmtVol(liveVol)} (${pctText}) · ${tfLabel}`, 'ok');
-
-        loadVnIndex();
-        scheduleNextCheckpoint();
-      } catch (e) {
-        if (seq !== loadSeq) return;
-        setStatus(`Lỗi tải dữ liệu (${e.message || e}) · ${vnDateTimeString()}`, 'off');
-        scheduleNextCheckpoint();
-      }
-    }
-
-    // Cập nhật KL phiên trong giờ (15s) và ngoài giờ (5 phút)
-    setInterval(() => {
-      if (isTradingNowVn()) refreshVolumes();
-    }, 15000);
-    setInterval(() => {
-      if (!isTradingNowVn()) refreshVolumes();
-    }, 300000);
-
-    (async () => {
-      setStatus('Đang khởi động, chờ server phản hồi...', 'warn');
-      await loadUniverse();
-      resizeAllCharts();
-      const symSel = document.getElementById('symbolSelect');
-      if ([...symSel.options].some(o => o.value === currentSymbol)) {
-        symSel.value = currentSymbol;
-      } else if (symSel.options.length) {
-        currentSymbol = symSel.options[0].value;
-        symSel.value = currentSymbol;
-      }
-      updateSidebarActive();
-      requestAnimationFrame(() => {
-        resizeAllCharts();
-        loadData(true);
-      });
-    })();
-  </script>
+(async()=>{
+  setStatus('Đang khởi động...','warn');
+  await loadUniverse();
+  resizeAllCharts();
+  updateSidebarActive();
+  requestAnimationFrame(()=>{resizeAllCharts();loadData();});
+})();
+</script>
 </body>
 </html>

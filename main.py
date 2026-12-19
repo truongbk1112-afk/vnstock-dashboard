@@ -23,6 +23,8 @@ UNIVERSE_FILE = Path("universe.json")
 ENTRADE_CHART_URL = "https://services.entrade.com.vn/chart-api/v2/ohlcs/stock"
 VNDIRECT_CHART_URL = "https://dchart-api.vndirect.com.vn/dchart/history"
 TRADINGVIEW_SCAN_URL = "https://scanner.tradingview.com/vietnam/scan"
+BINANCE_KLINES_URL = "https://api.binance.com/api/v3/klines"
+YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/"
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -135,6 +137,93 @@ def fetch_vnindex(resolution: str, days_back: int) -> list:
             errors.append(f"Entrade {sym}: {e}")
     raise RuntimeError("; ".join(errors) if errors else "Không có dữ liệu VNINDEX")
 
+def fetch_binance_klines(symbol: str, interval: str, limit: int) -> list:
+    params = {"symbol": symbol, "interval": interval, "limit": min(max(int(limit), 1), 1000)}
+    with httpx.Client(timeout=15, headers={"User-Agent": HEADERS["User-Agent"], "Accept": "application/json"}) as client:
+        r = client.get(BINANCE_KLINES_URL, params=params)
+        r.raise_for_status()
+        data = r.json()
+    rows = []
+    for k in data or []:
+        if not k or len(k) < 6:
+            continue
+        try:
+            ts = int(k[0]) // 1000
+            o = float(k[1]); h = float(k[2]); l = float(k[3]); c = float(k[4]); v = float(k[5])
+        except Exception:
+            continue
+        rows.append({"ts": ts, "open": o, "high": h, "low": l, "close": c, "volume": v})
+    rows.sort(key=lambda x: x["ts"])
+    return rows
+
+def fetch_yahoo_chart(symbol: str, interval: str, range_: str) -> list:
+    url = YAHOO_CHART_URL + symbol
+    params = {"interval": interval, "range": range_, "includePrePost": "false"}
+    headers = {"User-Agent": HEADERS["User-Agent"], "Accept": "application/json,text/plain,*/*"}
+    with httpx.Client(timeout=15, headers=headers) as client:
+        r = client.get(url, params=params)
+        r.raise_for_status()
+        js = r.json()
+    result = (js.get("chart") or {}).get("result") or []
+    if not result:
+        return []
+    res0 = result[0]
+    timestamps = res0.get("timestamp") or []
+    quote = ((res0.get("indicators") or {}).get("quote") or [{}])[0]
+    opens = quote.get("open") or []
+    highs = quote.get("high") or []
+    lows = quote.get("low") or []
+    closes = quote.get("close") or []
+    volumes = quote.get("volume") or []
+    rows = []
+    n = min(len(timestamps), len(opens), len(highs), len(lows), len(closes))
+    for i in range(n):
+        if timestamps[i] is None or opens[i] is None or highs[i] is None or lows[i] is None or closes[i] is None:
+            continue
+        vol = volumes[i] if i < len(volumes) and volumes[i] is not None else 0
+        rows.append({
+            "ts": int(timestamps[i]),
+            "open": float(opens[i]),
+            "high": float(highs[i]),
+            "low": float(lows[i]),
+            "close": float(closes[i]),
+            "volume": float(vol),
+        })
+    rows.sort(key=lambda x: x["ts"])
+    return rows
+
+def fetch_yahoo_xau(interval: str, range_: str) -> list:
+    errors = []
+    for sym in ("XAUUSD=X", "GC=F", "GLD"):
+        try:
+            rows = fetch_yahoo_chart(sym, interval, range_)
+            if rows:
+                return rows
+        except Exception as e:
+            errors.append(f"{sym}: {e}")
+    raise RuntimeError("; ".join(errors) if errors else "Không có dữ liệu vàng")
+
+def fetch_btc(tf_key: str, limit: int) -> list:
+    errors = []
+    bint = {"1d": "1d", "1w": "1w", "5m": "5m"}.get(tf_key)
+    if bint:
+        try:
+            lim = min(limit + 60, 1000) if tf_key != "1w" else limit + 50
+            rows = fetch_binance_klines("BTCUSDT", bint, lim)
+            if rows:
+                return rows
+        except Exception as e:
+            errors.append(f"Binance: {e}")
+    yint = {"1d": "1d", "1w": "1wk", "5m": "5m"}[tf_key]
+    yrange = {"1d": "2y", "1w": "5y", "5m": "5d"}[tf_key]
+    try:
+        rows = fetch_yahoo_chart("BTC-USD", yint, yrange)
+        if rows:
+            return rows
+    except Exception as e:
+        errors.append(f"Yahoo: {e}")
+    raise RuntimeError("; ".join(errors) if errors else "Không có dữ liệu BTC")
+
 def fetch_tv_volumes() -> dict:
     payload = {
         "options": {"lang": "en"},
@@ -164,7 +253,6 @@ def fetch_tv_volumes() -> dict:
         close = sf(d[2])
         change = sf(d[3]) if len(d) >= 4 else None
         change_abs = sf(d[4]) if len(d) >= 5 else None
-        # TradingView trả change theo %, nếu là tỷ lệ nhỏ có thể tự nhân nhưng thường đã là %
         items[sym] = {
             "volume": vol,
             "close": close,
@@ -200,14 +288,20 @@ def aggregate_weekly(daily_rows: list) -> pd.DataFrame:
 
 @app.get("/api/universe")
 def get_universe():
+    data = {"total": 0, "sectors": {}, "symbol_to_sector": {}, "updated_at": None}
     if UNIVERSE_FILE.exists():
-        return json.loads(UNIVERSE_FILE.read_text())
-    return {
-        "total": 1,
-        "sectors": {"Khác": ["VCB"]},
-        "symbol_to_sector": {"VCB": "Khác"},
-        "updated_at": None,
-    }
+        try:
+            data = json.loads(UNIVERSE_FILE.read_text())
+        except Exception:
+            pass
+    sectors = data.setdefault("sectors", {})
+    s2s = data.setdefault("symbol_to_sector", {})
+    sectors["Vàng (USD)"] = ["XAUUSD"]
+    sectors["BTC (USD)"] = ["BTCUSD"]
+    s2s["XAUUSD"] = "Vàng (USD)"
+    s2s["BTCUSD"] = "BTC (USD)"
+    data["total"] = sum(len(v) for v in sectors.values())
+    return data
 
 @app.get("/api/volumes")
 def get_volumes(response: Response):
@@ -240,11 +334,39 @@ def get_ohlcv(symbol: str, timeframe: str = "1D", limit: int = 200, response: Re
     if cache_key in _cache:
         return _cache[cache_key]
 
+    is_crypto = sym in ("BTCUSD", "BTCUSDT", "BTC-USD")
+    is_gold = sym in ("XAUUSD", "GOLD", "XAU-USD")
+    is_special = is_crypto or is_gold
     is_index = sym in ("VNINDEX", "VN-INDEX", "VN_INDEX")
 
     try:
-        if tf == "1d":
-            raw = fetch_vnindex("1D", days_back=int(limit * 2.2) + 40) if is_index else fetch_chart(sym, "1D", days_back=int(limit * 2.2) + 40)
+        if is_special:
+            if is_crypto:
+                raw = fetch_btc(tf, limit)
+            else:
+                yint = {"1d": "1d", "1w": "1wk", "5m": "5m"}[tf]
+                yrange = {"1d": "2y", "1w": "5y", "5m": "5d"}[tf]
+                raw = fetch_yahoo_xau(yint, yrange)
+            df = pd.DataFrame(raw)
+            if df.empty:
+                raise HTTPException(status_code=404, detail="Không có dữ liệu")
+            if tf == "5m":
+                df = df.drop_duplicates(subset=["ts"], keep="last").sort_values("ts")
+                df = df.tail(limit).reset_index(drop=True)
+            else:
+                df["date"] = (
+                    pd.DatetimeIndex(pd.to_datetime(df["ts"], unit="s", utc=True))
+                    .tz_convert(VN_TZ).strftime("%Y-%m-%d")
+                )
+                df = df.drop_duplicates(subset=["date"], keep="last").sort_values("date")
+                df = df.tail(limit).reset_index(drop=True)
+            df = add_indicators(df)
+
+        elif tf == "1d":
+            if is_index:
+                raw = fetch_vnindex("1D", days_back=int(limit * 2.2) + 40)
+            else:
+                raw = fetch_chart(sym, "1D", days_back=int(limit * 2.2) + 40)
             df = pd.DataFrame(raw)
             if df.empty:
                 raise HTTPException(status_code=404, detail="Không có dữ liệu ngày")
@@ -257,7 +379,10 @@ def get_ohlcv(symbol: str, timeframe: str = "1D", limit: int = 200, response: Re
             df = add_indicators(df)
 
         elif tf == "1w":
-            raw = fetch_vnindex("1D", days_back=max(2000, limit * 7 + 500)) if is_index else fetch_chart(sym, "1D", days_back=max(2000, limit * 7 + 500))
+            if is_index:
+                raw = fetch_vnindex("1D", days_back=max(2000, limit * 7 + 500))
+            else:
+                raw = fetch_chart(sym, "1D", days_back=max(2000, limit * 7 + 500))
             df = aggregate_weekly(raw)
             if df.empty:
                 raise HTTPException(status_code=404, detail="Không có dữ liệu tuần")
@@ -265,7 +390,10 @@ def get_ohlcv(symbol: str, timeframe: str = "1D", limit: int = 200, response: Re
             df = add_indicators(df)
 
         else:
-            raw = fetch_vnindex("5", days_back=15) if is_index else fetch_chart(sym, "5", days_back=15)
+            if is_index:
+                raw = fetch_vnindex("5", days_back=15)
+            else:
+                raw = fetch_chart(sym, "5", days_back=15)
             df = pd.DataFrame(raw)
             if df.empty:
                 raise HTTPException(status_code=404, detail="Không có dữ liệu 5 phút")
@@ -279,7 +407,11 @@ def get_ohlcv(symbol: str, timeframe: str = "1D", limit: int = 200, response: Re
         raise HTTPException(status_code=500, detail=str(e))
 
     records = json.loads(df.where(pd.notnull(df), None).to_json(orient="records"))
-    if is_index:
+    if is_crypto:
+        sector = "BTC (USD)"
+    elif is_gold:
+        sector = "Vàng (USD)"
+    elif is_index:
         sector = "Chỉ số"
     else:
         universe = json.loads(UNIVERSE_FILE.read_text()) if UNIVERSE_FILE.exists() else {}
