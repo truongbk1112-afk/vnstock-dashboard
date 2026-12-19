@@ -3,7 +3,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Dict, Tuple
+from typing import Dict, List, Tuple
 
 import httpx
 
@@ -14,6 +14,9 @@ HEADERS = {
     "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
     "Accept": "application/json, text/plain, */*",
 }
+
+ENTRADE_CHART_URL = "https://services.entrade.com.vn/chart-api/v2/ohlcs/stock"
+VNDIRECT_CHART_URL = "https://dchart-api.vndirect.com.vn/dchart/history"
 
 VN_SECTOR_MAP = {
     "VCB": "Ngân hàng", "BID": "Ngân hàng", "CTG": "Ngân hàng", "TCB": "Ngân hàng",
@@ -82,7 +85,6 @@ def normalize_vn_raw(raw: str, code: str = "") -> str:
     low = (raw or "").lower().strip()
     c = (code or "").strip()
 
-    # Map theo mã ICB nếu có
     if c:
         if c.startswith(("83",)): return "Ngân hàng"
         if c.startswith(("85",)): return "Bảo hiểm"
@@ -303,7 +305,6 @@ def normalize_vn_raw(raw: str, code: str = "") -> str:
         if kw in low:
             return vn
 
-    # Nếu chuỗi gốc đã là tiếng Việt có dấu/ngành rõ ràng thì giữ lại thay vì bỏ vào "Chưa phân loại"
     cleaned = raw.strip()
     if cleaned and len(cleaned) <= 60:
         return cleaned
@@ -313,25 +314,35 @@ def map_tv_to_vn(sector: str, industry: str) -> str:
     res = normalize_vn_raw(industry) or normalize_vn_raw(sector)
     return res or "Chưa phân loại"
 
-def fetch_tradingview_vn() -> Dict[str, Tuple[str, str]]:
+def fetch_tradingview_vn() -> Dict[str, dict]:
     url = "https://scanner.tradingview.com/vietnam/scan"
     payload = {
         "options": {"lang": "en"},
         "markets": ["vietnam"],
         "symbols": {"query": {"types": []}, "tickers": []},
-        "columns": ["name", "sector", "industry", "exchange"],
+        "columns": ["name", "sector", "industry", "volume", "average_volume_10d_calc", "exchange"],
     }
     with httpx.Client(timeout=30, headers=HEADERS) as client:
         r = client.post(url, json=payload)
+        if r.status_code != 200:
+            payload["columns"] = ["name", "sector", "industry", "volume", "exchange"]
+            r = client.post(url, json=payload)
         r.raise_for_status()
         data = r.json().get("data") or []
-    result: Dict[str, Tuple[str, str]] = {}
+
+    result: Dict[str, dict] = {}
     for row in data:
         d = row.get("d") or []
-        if len(d) >= 3:
+        if len(d) >= 4:
             sym = str(d[0] or "").strip().upper()
             if len(sym) == 3 and sym.isalpha():
-                result[sym] = (str(d[1] or ""), str(d[2] or ""))
+                vol = d[3] or 0
+                avg_vol = d[4] if len(d) >= 5 and d[4] is not None else vol
+                result[sym] = {
+                    "sector": str(d[1] or ""),
+                    "industry": str(d[2] or ""),
+                    "avg_vol": float(avg_vol or 0),
+                }
     return result
 
 def fetch_ssi_symbols() -> list:
@@ -348,8 +359,42 @@ def fetch_ssi_symbols() -> list:
             syms.add(sym)
     return sorted(syms)
 
+def fetch_avg_volume_one(sym: str) -> Tuple[str, float]:
+    """Lấy KL trung bình 5 phiên gần nhất từ Entrade hoặc VNDirect dchart"""
+    now = int(time.time())
+    from_ts = now - 25 * 86400
+
+    # 1) Entrade
+    try:
+        params = {"from": from_ts, "to": now, "symbol": sym, "resolution": "1D"}
+        with httpx.Client(timeout=10, headers=HEADERS) as client:
+            r = client.get(ENTRADE_CHART_URL, params=params)
+            if r.status_code == 200:
+                v = r.json().get("v") or []
+                vols = [float(x) for x in v if x is not None and float(x) > 0]
+                if vols:
+                    tail = vols[-5:]
+                    return sym, sum(tail) / len(tail)
+    except Exception:
+        pass
+
+    # 2) VNDirect dchart
+    try:
+        params = {"resolution": "1D", "symbol": sym, "from": from_ts, "to": now}
+        with httpx.Client(timeout=10, headers=HEADERS) as client:
+            r = client.get(VNDIRECT_CHART_URL, params=params)
+            if r.status_code == 200:
+                v = r.json().get("v") or []
+                vols = [float(x) for x in v if x is not None and float(x) > 0]
+                if vols:
+                    tail = vols[-5:]
+                    return sym, sum(tail) / len(tail)
+    except Exception:
+        pass
+
+    return sym, 0.0
+
 def fetch_vndirect_profiles() -> Dict[str, str]:
-    """Lấy ngành toàn bộ doanh nghiệp từ VNDirect company_profiles"""
     urls = [
         "https://api-finfo.vndirect.com.vn/v4/company_profiles",
         "https://finfo-api.vndirect.com.vn/v4/company_profiles",
@@ -385,10 +430,9 @@ def fetch_vndirect_profiles() -> Dict[str, str]:
                         break
                     page += 1
             if len(result) > 200:
-                print(f"   VNDirect profiles: {len(result)} mã")
                 return result
-        except Exception as e:
-            print(f"   VNDirect profiles lỗi ({base.split('/')[2]}): {e}")
+        except Exception:
+            pass
     return result
 
 def fetch_fireant_one(sym: str) -> Tuple[str, str]:
@@ -401,51 +445,22 @@ def fetch_fireant_one(sym: str) -> Tuple[str, str]:
             it = r.json()
             if not isinstance(it, dict):
                 return sym, ""
-            raw = str(
-                it.get("industry")
-                or it.get("icbName")
-                or it.get("sector")
-                or ""
-            )
+            raw = str(it.get("industry") or it.get("icbName") or it.get("sector") or "")
             code = str(it.get("icbCode") or "")
             mapped = normalize_vn_raw(raw, code) or raw.strip()
             return sym, mapped
     except Exception:
         return sym, ""
 
-def fetch_cafef_one(sym: str) -> Tuple[str, str]:
-    url = "https://cafef.vn/du-lieu/Ajax/PageNew/DataHistory/ThongTinDoanhNghiep.ashx"
-    try:
-        with httpx.Client(timeout=8, headers=HEADERS) as client:
-            r = client.get(url, params={"Symbol": sym})
-            if r.status_code != 200:
-                return sym, ""
-            data = r.json()
-            # Dò tìm trường ngành trong JSON CafeF
-            def find_industry(obj):
-                if isinstance(obj, dict):
-                    for k, v in obj.items():
-                        kl = k.lower()
-                        if any(x in kl for x in ["nganh", "industry", "sector"]):
-                            if isinstance(v, str) and v.strip():
-                                return v.strip()
-                        res = find_industry(v)
-                        if res:
-                            return res
-                elif isinstance(obj, list):
-                    for x in obj:
-                        res = find_industry(x)
-                        if res:
-                            return res
-                return ""
-            raw = find_industry(data)
-            mapped = normalize_vn_raw(raw) or raw
-            return sym, mapped
-    except Exception:
-        return sym, ""
+def fmt_vol(v: float) -> str:
+    if v >= 1e6:
+        return f"{v/1e6:.2f}M"
+    if v >= 1e3:
+        return f"{v/1e3:.1f}K"
+    return str(int(v))
 
 def main():
-    print("1) Lấy ngành từ TradingView Vietnam...")
+    print("1) Lấy danh sách mã và thanh khoản từ TradingView Vietnam...")
     tv_map = {}
     try:
         tv_map = fetch_tradingview_vn()
@@ -460,83 +475,96 @@ def main():
     all_syms = sorted(set(ssi_syms) | set(tv_map.keys()))
     print(f"   Tổng hợp: {len(all_syms)} mã.")
 
-    sectors: Dict[str, list] = {}
+    sectors: Dict[str, List[str]] = {}
     symbol_to_sector: Dict[str, str] = {}
-    missing: list = []
+    liquidity: Dict[str, float] = {}
+    missing_sector: List[str] = []
 
     for sym in all_syms:
         if sym in VN_SECTOR_MAP:
             sec = VN_SECTOR_MAP[sym]
         elif sym in tv_map:
-            sec = map_tv_to_vn(*tv_map[sym])
+            sec = map_tv_to_vn(tv_map[sym]["sector"], tv_map[sym]["industry"])
         else:
             sec = ""
         if sec and sec != "Chưa phân loại":
             sectors.setdefault(sec, []).append(sym)
             symbol_to_sector[sym] = sec
         else:
-            missing.append(sym)
+            missing_sector.append(sym)
 
-    print(f"3) Còn {len(missing)} mã chưa có ngành (chủ yếu UPCOM/HNX nhỏ). Lấy bổ sung từ VNDirect profiles...")
-    if missing:
+        if sym in tv_map:
+            liquidity[sym] = tv_map[sym]["avg_vol"]
+
+    print(f"3) Bổ sung ngành cho {len(missing_sector)} mã còn thiếu...")
+    if missing_sector:
         vnd_profiles = fetch_vndirect_profiles()
         still_missing = []
-        for sym in missing:
+        for sym in missing_sector:
             if sym in vnd_profiles:
                 sec = vnd_profiles[sym]
                 sectors.setdefault(sec, []).append(sym)
                 symbol_to_sector[sym] = sec
             else:
                 still_missing.append(sym)
-        missing = still_missing
-        print(f"   Sau VNDirect profiles còn: {len(missing)} mã.")
+        missing_sector = still_missing
 
-    if missing:
-        print(f"4) Lấy bổ sung {len(missing)} mã còn lại từ Fireant / CafeF (song song)...")
-        remaining = []
-        with ThreadPoolExecutor(max_workers=8) as ex:
-            futs = {ex.submit(fetch_fireant_one, s): s for s in missing}
-            for fut in as_completed(futs):
-                sym, sec = fut.result()
-                if sec and sec != "Chưa phân loại":
-                    sectors.setdefault(sec, []).append(sym)
-                    symbol_to_sector[sym] = sec
-                else:
-                    remaining.append(sym)
-
-        if remaining:
-            still = []
+        if missing_sector:
+            remaining = []
             with ThreadPoolExecutor(max_workers=8) as ex:
-                futs = {ex.submit(fetch_cafef_one, s): s for s in remaining}
+                futs = {ex.submit(fetch_fireant_one, s): s for s in missing_sector}
                 for fut in as_completed(futs):
                     sym, sec = fut.result()
                     if sec and sec != "Chưa phân loại":
                         sectors.setdefault(sec, []).append(sym)
                         symbol_to_sector[sym] = sec
                     else:
-                        still.append(sym)
-            missing = still
+                        remaining.append(sym)
+            missing_sector = remaining
 
-    # Các mã cuối cùng vẫn không có dữ liệu ngành thì gom vào "Doanh nghiệp khác"
-    for sym in missing:
+    for sym in missing_sector:
         sectors.setdefault("Doanh nghiệp khác", []).append(sym)
         symbol_to_sector[sym] = "Doanh nghiệp khác"
 
+    print("4) Lấy thanh khoản bổ sung cho các mã không có trên TradingView...")
+    need_liq = [s for s in all_syms if s not in liquidity]
+    if need_liq:
+        print(f"   Cần lấy KL cho {len(need_liq)} mã...")
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            futs = {ex.submit(fetch_avg_volume_one, s): s for s in need_liq}
+            done = 0
+            for fut in as_completed(futs):
+                sym, avg_vol = fut.result()
+                liquidity[sym] = avg_vol
+                done += 1
+                if done % 100 == 0 or done == len(need_liq):
+                    print(f"   Đã lấy KL {done}/{len(need_liq)} mã...")
+
+    # Sắp xếp toàn bộ và từng ngành theo thanh khoản giảm dần
+    sorted_symbols = sorted(all_syms, key=lambda s: (-liquidity.get(s, 0), s))
     for sec in sectors:
-        sectors[sec].sort()
+        sectors[sec].sort(key=lambda s: (-liquidity.get(s, 0), s))
+
+    sectors_sorted = dict(sorted(sectors.items(), key=lambda kv: (-len(kv[1]), kv[0])))
+
+    liq_payload = {
+        s: {"avg_vol": round(liquidity.get(s, 0), 1)}
+        for s in all_syms
+    }
 
     output = {
         "updated_at": datetime.now(VN_TZ).isoformat(),
         "total": len(all_syms),
-        "sectors": dict(sorted(sectors.items(), key=lambda kv: (-len(kv[1]), kv[0]))),
+        "liquidity": liq_payload,
+        "sorted_symbols": sorted_symbols,
+        "sectors": sectors_sorted,
         "symbol_to_sector": symbol_to_sector,
     }
     OUT_FILE.write_text(json.dumps(output, ensure_ascii=False, indent=2))
-    print(f"\nHoàn tất! Đã ghi {OUT_FILE.resolve()} với {output['total']} mã, {len(sectors)} nhóm ngành.")
-    for sec, syms in output["sectors"].items():
-        print(f" - {sec}: {len(syms)} mã")
-    if missing:
-        print(f"\nCòn {len(missing)} mã không có ngành từ mọi nguồn (đã gom vào 'Doanh nghiệp khác'): {', '.join(missing[:30])}")
+    print(f"\nHoàn tất! Đã ghi {OUT_FILE.resolve()} với {output['total']} mã, {len(sectors_sorted)} nhóm ngành.")
+    print("\nTop 20 mã thanh khoản cao nhất (KL TB/phiên):")
+    for i, sym in enumerate(sorted_symbols[:20], 1):
+        print(f"  {i:2d}. {sym:4s} | {symbol_to_sector.get(sym, ''):28s} | {fmt_vol(liquidity.get(sym, 0))}")
 
 if __name__ == "__main__":
     main()

@@ -2,4 +2,5 @@ fastapi
 uvicorn[standard]
 pandas
 lotusmarket[fetchers]
+httpx
 holidays
